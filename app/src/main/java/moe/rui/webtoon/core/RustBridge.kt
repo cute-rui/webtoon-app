@@ -14,7 +14,12 @@ import android.util.Log
 object RustBridge {
     private const val LIB = "webtoon_core"
 
-    private val loaded: Boolean = runCatching { System.loadLibrary(LIB) }.getOrElse { err ->
+    // 注意：块体最后一行决定 Result 的类型，这里必须显式给 true，
+    // 否则是 Result<Unit>，getOrElse 的返回值就对不上 Boolean 了
+    private val loaded: Boolean = runCatching {
+        System.loadLibrary(LIB)
+        true
+    }.getOrElse { err ->
         Log.e("RustBridge", "lib$LIB.so 加载失败：${err.message}")
         false
     }
