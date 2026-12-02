@@ -1,5 +1,7 @@
 # webtoon-app
 
+[![ci](https://github.com/cute-rui/webtoon-app/actions/workflows/ci.yml/badge.svg)](https://github.com/cute-rui/webtoon-app/actions/workflows/ci.yml)
+
 Android 原生客户端：**UI 用 Kotlin + Jetpack Compose，其余尽可能全在 Rust 里**，通过一层 JNI 对接。
 配套的后端是 [`cute-rui/webtoon-backend`](https://github.com/cute-rui/webtoon-backend)（那个项目负责抓取、翻译、术语表、WebDAV 存储）。
 
@@ -105,7 +107,11 @@ Kotlin 侧 `Repo.parse<T>()` 统一拆包，`!ok` 时抛 `RepoException(message)
    JDK 17 → Android SDK + NDK 27 → `cargo-ndk` 交叉编译 `arm64-v8a / armeabi-v7a / x86_64` →
    `gradle :app:assembleDebug :app:testDebugUnitTest` → 上传 `webtoon-app-debug-apk` 与测试报告。
 
-取 APK：仓库 **Actions → 最近一次 ci → Artifacts → webtoon-app-debug-apk**。
+取 APK：仓库 **Actions → 最近一次 ci → Artifacts → `webtoon-app-debug-apk`**（约 20 MB，debug 签名，直接 `adb install`）。
+每次构建还会顺手传 `unit-test-report`（JVM 单测 HTML 报告）和 `gradle-build-log`（排查用）。
+
+当前状态：两个 job 均通过 —— rust 侧 `cargo fmt / clippy / test`（30 单测 + 3 集成），
+android 侧 cargo-ndk 交叉编译 3 个 ABI + `assembleDebug` + `testDebugUnitTest`。
 
 想在本机跑（不推荐，本仓约定不本地构建）：
 
