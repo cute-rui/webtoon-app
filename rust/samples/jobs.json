@@ -1,0 +1,23 @@
+[
+ {
+  "id": "job-fixture-1",
+  "titleId": 857023,
+  "titleName": "인외 콤플렉스",
+  "author": "작가",
+  "thumbnailUrl": "https://image-comic.pstatic.net/webtoon/857023/thumbnail/x.jpg",
+  "mode": "all",
+  "status": "running",
+  "createdAt": "2026-12-03T00:00:00+08:00",
+  "finishedAt": null,
+  "imagesTotal": 120,
+  "imagesDone": 42,
+  "imagesFailed": 1,
+  "bytes": 52428800,
+  "episodesTotal": 3,
+  "episodesDone": 1,
+  "episodesFailed": 0,
+  "episodesSkipped": 0,
+  "accessDenied": 0,
+  "storage": "webdav"
+ }
+]

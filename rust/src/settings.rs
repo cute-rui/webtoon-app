@@ -1,0 +1,157 @@
+//! 客户端设置：后端地址、每页条数、图片是否走代理、主题。
+//!
+//! 存在应用私有目录（Kotlin 传进来的 `filesDir`）下的 JSON 文件里，
+//! 由 Rust 读写 —— UI 只负责把输入框里的字符串递进来。
+
+use crate::util;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// 默认后端：面板一般就跑在局域网这台机器上，用户可在设置页改
+pub const DEFAULT_BASE: &str = "http://192.168.0.100:8787";
+const FILE_NAME: &str = "webtoon-settings.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub base_url: String,
+    pub page_limit: i64,
+    /// 封面/原图是否改写成 `{base}/api/img?u=...`（后端代取，手机端不必直连 Naver CDN）
+    pub proxy_images: bool,
+    /// system | light | dark
+    pub theme: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            base_url: DEFAULT_BASE.to_string(),
+            page_limit: 24,
+            proxy_images: true,
+            theme: "system".to_string(),
+        }
+    }
+}
+
+impl Settings {
+    pub fn path_in(dir: &Path) -> PathBuf {
+        dir.join(FILE_NAME)
+    }
+
+    /// 读配置；文件不存在 / 坏掉都退回默认值（App 不该因为设置文件坏了打不开）
+    pub fn load(dir: &Path) -> Self {
+        if dir.as_os_str().is_empty() {
+            return Self::default();
+        }
+        std::fs::read_to_string(Self::path_in(dir))
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Settings>(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, dir: &Path) -> Result<(), String> {
+        if dir.as_os_str().is_empty() {
+            return Ok(());
+        }
+        std::fs::create_dir_all(dir).map_err(|e| format!("写设置失败（建目录）：{e}"))?;
+        let body =
+            serde_json::to_string_pretty(self).map_err(|e| format!("写设置失败（序列化）：{e}"))?;
+        std::fs::write(Self::path_in(dir), body).map_err(|e| format!("写设置失败：{e}"))
+    }
+
+    /// 归一化：地址去尾斜杠补协议、每页条数夹到 1..=60、主题只认三个值
+    pub fn normalize(&mut self) {
+        self.base_url = util::normalize_base(&self.base_url);
+        self.page_limit = self.page_limit.clamp(1, 60);
+        if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
+            self.theme = "system".to_string();
+        }
+    }
+}
+
+/// 给 Kotlin 的扁平结构（字段名 camelCase，和 JS/Compose 一致）
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsDto {
+    pub base_url: String,
+    pub page_limit: i64,
+    pub proxy_images: bool,
+    pub theme: String,
+}
+
+impl From<&Settings> for SettingsDto {
+    fn from(s: &Settings) -> Self {
+        Self {
+            base_url: s.base_url.clone(),
+            page_limit: s.page_limit,
+            proxy_images: s.proxy_images,
+            theme: s.theme.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!("webtoon-settings-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        p
+    }
+
+    #[test]
+    fn defaults_are_sane() {
+        let s = Settings::default();
+        assert_eq!(s.page_limit, 24);
+        assert!(s.proxy_images);
+        assert_eq!(s.theme, "system");
+        assert!(s.base_url.starts_with("http://"));
+    }
+
+    #[test]
+    fn save_then_load_round_trip() {
+        let dir = temp_dir("roundtrip");
+        let s = Settings {
+            base_url: "http://10.1.2.3:8787/".into(),
+            page_limit: 30,
+            ..Settings::default()
+        };
+        s.save(&dir).unwrap();
+        let back = Settings::load(&dir);
+        assert_eq!(back.base_url, "http://10.1.2.3:8787/"); // 原始值落盘，归一化由调用方做
+        assert_eq!(back.page_limit, 30);
+        assert!(Settings::path_in(&dir).exists());
+    }
+
+    #[test]
+    fn normalize_fixes_dirty_input() {
+        let mut s = Settings {
+            base_url: "  192.168.0.2:8787//  ".into(),
+            page_limit: 1000,
+            proxy_images: false,
+            theme: "neon".into(),
+        };
+        s.normalize();
+        assert_eq!(s.base_url, "http://192.168.0.2:8787");
+        assert_eq!(s.page_limit, 60);
+        assert_eq!(s.theme, "system");
+        assert!(!s.proxy_images);
+    }
+
+    #[test]
+    fn broken_file_falls_back_to_defaults() {
+        let dir = temp_dir("broken");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(Settings::path_in(&dir), b"{not json").unwrap();
+        let s = Settings::load(&dir);
+        assert_eq!(s.page_limit, 24);
+    }
+
+    #[test]
+    fn empty_dir_save_is_a_noop() {
+        let s = Settings::default();
+        assert!(s.save(Path::new("")).is_ok());
+    }
+}

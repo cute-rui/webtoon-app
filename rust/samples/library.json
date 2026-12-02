@@ -1,0 +1,25 @@
+{
+ "root": "output",
+ "totalBytes": 693308540,
+ "storage": "webdav",
+ "remoteBase": "http://127.0.0.1:5245/naver-comic",
+ "items": [
+  {
+   "titleId": 835753,
+   "titleName": "결혼은 당신 형과",
+   "author": "서각 / 정다혜 / 하윤미",
+   "thumbnailUrl": "https://shared-comic.pstatic.net/thumb/webtoon/835753/thumbnail/thumbnail_IMAG21_455cf92c-17a1-4546-9b95-b0de4b9707e8.jpg",
+   "genre": "纯情",
+   "dir": "output/835753_결혼은 당신 형과",
+   "episodes": 7,
+   "episodesDone": 5,
+   "images": 416,
+   "bytes": 74864522,
+   "updatedAt": "2026-12-02T21:49:20.889954185+08:00",
+   "finished": true,
+   "storage": "mixed",
+   "localBytes": 420615246,
+   "remoteBase": "http://127.0.0.1:5245/naver-comic"
+  }
+ ]
+}

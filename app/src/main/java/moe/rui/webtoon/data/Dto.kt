@@ -1,0 +1,155 @@
+package moe.rui.webtoon.data
+
+import kotlinx.serialization.Serializable
+
+/**
+ * 这些 DTO 的字段名必须和 Rust 侧 `model.rs` 的 `#[serde(rename_all = "camelCase")]` 一致。
+ * UI 只读这些结构，所有派生字段（封面代理地址、体积文案、访问状态文案）都是 Rust 算好的。
+ */
+
+@Serializable
+data class SettingsDto(
+    val baseUrl: String = "",
+    val pageLimit: Int = 24,
+    val proxyImages: Boolean = true,
+    val theme: String = "system",
+)
+
+@Serializable
+data class HealthDto(
+    val version: String = "",
+    val uptimeSecs: Long = 0,
+    val storage: String = "",
+    val baseUrl: String = "",
+    val remoteBase: String? = null,
+)
+
+@Serializable
+data class CardDto(
+    val titleId: Long = 0,
+    val titleName: String = "",
+    val author: String = "",
+    val cover: String = "",
+    val starScore: Double = 0.0,
+    val genre: String = "",
+    val finished: Boolean = false,
+    val adult: Boolean = false,
+    val new: Boolean = false,
+    val episodes: Long = 0,
+    val rank: Long = 0,
+)
+
+@Serializable
+data class BoardDto(
+    val tab: String = "",
+    val page: Int = 1,
+    val limit: Int = 24,
+    val total: Long = 0,
+    val totalPages: Int = 1,
+    val items: List<CardDto> = emptyList(),
+)
+
+@Serializable
+data class SearchDto(
+    val keyword: String = "",
+    val page: Int = 1,
+    val total: Long = 0,
+    val totalPages: Int = 1,
+    val items: List<CardDto> = emptyList(),
+)
+
+@Serializable
+data class EpisodeDto(
+    val no: Long = 0,
+    val subtitle: String = "",
+    val charge: Boolean = false,
+    val starScore: Double = 0.0,
+    val date: String = "",
+)
+
+@Serializable
+data class TitleDto(
+    val titleId: Long = 0,
+    val titleName: String = "",
+    val author: String = "",
+    val synopsis: String = "",
+    val genre: String = "",
+    val cover: String = "",
+    val finished: Boolean = false,
+    val adult: Boolean = false,
+    val dailyPass: Boolean = false,
+    val totalEpisodes: Long = 0,
+    val page: Int = 1,
+    val totalPages: Int = 1,
+    val accessible: Boolean = false,
+    val note: String? = null,
+    val episodes: List<EpisodeDto> = emptyList(),
+)
+
+@Serializable
+data class PreviewDto(
+    val titleId: Long = 0,
+    val no: Long = 0,
+    val access: String = "",
+    val accessText: String = "",
+    val note: String? = null,
+    val subtitle: String = "",
+    val images: List<String> = emptyList(),
+)
+
+@Serializable
+data class LibraryItemDto(
+    val titleId: Long = 0,
+    val titleName: String = "",
+    val author: String = "",
+    val cover: String = "",
+    val genre: String = "",
+    val dir: String = "",
+    val episodes: Long = 0,
+    val episodesDone: Long = 0,
+    val images: Long = 0,
+    val bytes: Long = 0,
+    val bytesHuman: String = "",
+    val updatedAt: String = "",
+    val finished: Boolean = false,
+    val storage: String = "local",
+)
+
+@Serializable
+data class LibraryDto(
+    val totalBytes: Long = 0,
+    val totalHuman: String = "",
+    val storage: String = "",
+    val items: List<LibraryItemDto> = emptyList(),
+)
+
+@Serializable
+data class JobDto(
+    val id: String = "",
+    val titleId: Long = 0,
+    val titleName: String = "",
+    val status: String = "",
+    val createdAt: String = "",
+    val imagesTotal: Long = 0,
+    val imagesDone: Long = 0,
+    val imagesFailed: Long = 0,
+    val bytes: Long = 0,
+    val bytesHuman: String = "",
+    val episodesTotal: Long = 0,
+    val episodesDone: Long = 0,
+)
+
+@Serializable
+data class TermDto(
+    val ko: String = "",
+    val zh: String = "",
+    val note: String = "",
+)
+
+@Serializable
+data class GlossaryDto(
+    val titleId: Long = 0,
+    val count: Int = 0,
+    val rev: String = "",
+    val terms: List<TermDto> = emptyList(),
+)

@@ -1,0 +1,731 @@
+//! 数据模型：把后端（`/api/*`）的原始 JSON 变成 App 直接能渲染的结构。
+//!
+//! 这里做三件在 Kotlin 里做会很啰嗦、而且容易两边不一致的事：
+//!   1. 宽容解析：后端加字段/缺字段都不影响 App；
+//!   2. 地址改写：Naver CDN 的图改成 `{base}/api/img?u=...`，手机只跟后端通信；
+//!   3. 派生字段：体积人性化、访问状态中文、分页总数与上限。
+
+use crate::util::{access_text, encode_component, human_bytes};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+// ---------------------------------------------------------------- 输出 DTO
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CardDto {
+    pub title_id: i64,
+    pub title_name: String,
+    pub author: String,
+    /// 已经过地址改写：真机上可以直接丢给 Coil 加载
+    pub cover: String,
+    pub star_score: f64,
+    pub genre: String,
+    pub finished: bool,
+    pub adult: bool,
+    #[serde(rename = "new")]
+    pub is_new: bool,
+    pub episodes: i64,
+    pub rank: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardDto {
+    pub tab: String,
+    pub page: i64,
+    pub limit: i64,
+    pub total: i64,
+    pub total_pages: i64,
+    pub items: Vec<CardDto>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchDto {
+    pub keyword: String,
+    pub page: i64,
+    pub total: i64,
+    pub total_pages: i64,
+    pub items: Vec<CardDto>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpDto {
+    pub no: i64,
+    pub subtitle: String,
+    pub charge: bool,
+    pub star_score: f64,
+    pub date: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TitleDto {
+    pub title_id: i64,
+    pub title_name: String,
+    pub author: String,
+    pub synopsis: String,
+    pub genre: String,
+    pub cover: String,
+    pub finished: bool,
+    pub adult: bool,
+    pub daily_pass: bool,
+    pub total_episodes: i64,
+    pub page: i64,
+    pub total_pages: i64,
+    pub accessible: bool,
+    pub note: Option<String>,
+    pub episodes: Vec<EpDto>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewDto {
+    pub title_id: i64,
+    pub no: i64,
+    /// 后端原始状态：ok / paid / login_required / age_restricted / daily_pass / not_found / error
+    pub access: String,
+    /// 上面那个状态的用户可读文案
+    pub access_text: String,
+    pub note: Option<String>,
+    pub subtitle: String,
+    /// 原图地址，已改写为走后端代理
+    pub images: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibItemDto {
+    pub title_id: i64,
+    pub title_name: String,
+    pub author: String,
+    pub cover: String,
+    pub genre: String,
+    pub dir: String,
+    pub episodes: i64,
+    pub episodes_done: i64,
+    pub images: i64,
+    pub bytes: i64,
+    pub bytes_human: String,
+    pub updated_at: String,
+    pub finished: bool,
+    pub storage: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryDto {
+    pub total_bytes: i64,
+    pub total_human: String,
+    pub storage: String,
+    pub items: Vec<LibItemDto>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobDto {
+    pub id: String,
+    pub title_id: i64,
+    pub title_name: String,
+    pub status: String,
+    pub created_at: String,
+    pub images_total: i64,
+    pub images_done: i64,
+    pub images_failed: i64,
+    pub bytes: i64,
+    pub bytes_human: String,
+    pub episodes_total: i64,
+    pub episodes_done: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HealthDto {
+    pub version: String,
+    pub uptime_secs: i64,
+    pub storage: String,
+    pub base_url: String,
+    pub remote_base: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TermDto {
+    pub ko: String,
+    pub zh: String,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlossaryDto {
+    pub title_id: i64,
+    pub count: i64,
+    pub rev: String,
+    pub terms: Vec<TermDto>,
+}
+
+// ---------------------------------------------------------------- 原始结构
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct BoardRaw {
+    tab: String,
+    page: i64,
+    limit: i64,
+    total: i64,
+    items: Vec<CardRaw>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct CardRaw {
+    title_id: i64,
+    title_name: String,
+    author: String,
+    thumbnail_url: String,
+    star_score: f64,
+    genre: String,
+    finish: bool,
+    adult: bool,
+    #[serde(rename = "new")]
+    is_new: bool,
+    total_episodes: i64,
+    episodes: i64,
+    rank: i64,
+    synopsis: String,
+    genres: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct SearchRaw {
+    keyword: String,
+    page: i64,
+    total: i64,
+    total_pages: i64,
+    items: Vec<CardRaw>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct TitleRaw {
+    meta: MetaRaw,
+    page: i64,
+    total_pages: i64,
+    accessible: bool,
+    note: Option<String>,
+    episodes: Vec<EpRaw>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct MetaRaw {
+    title_id: i64,
+    title_name: String,
+    author: String,
+    thumbnail_url: String,
+    synopsis: String,
+    genre: String,
+    total_episodes: i64,
+    finished: bool,
+    daily_pass: bool,
+    adult: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct EpRaw {
+    no: i64,
+    subtitle: String,
+    charge: bool,
+    star_score: Option<f64>,
+    service_date_description: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct PreviewRaw {
+    title_id: i64,
+    no: i64,
+    access: String,
+    note: Option<String>,
+    subtitle: String,
+    images: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct LibraryRaw {
+    total_bytes: u64,
+    storage: String,
+    items: Vec<LibRaw>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct LibRaw {
+    title_id: i64,
+    title_name: String,
+    author: String,
+    thumbnail_url: String,
+    genre: String,
+    dir: String,
+    episodes: i64,
+    episodes_done: i64,
+    images: u64,
+    bytes: u64,
+    updated_at: String,
+    finished: bool,
+    storage: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct JobRaw {
+    id: String,
+    title_id: i64,
+    title_name: String,
+    status: String,
+    created_at: String,
+    images_total: i64,
+    images_done: i64,
+    images_failed: i64,
+    bytes: u64,
+    episodes_total: i64,
+    episodes_done: i64,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct HealthRaw {
+    version: String,
+    uptime_secs: i64,
+    storage: String,
+    remote_base: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct GlossaryRaw {
+    title_id: i64,
+    count: i64,
+    rev: String,
+    terms: Vec<TermRaw>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct TermRaw {
+    ko: String,
+    zh: String,
+    note: String,
+}
+
+// ---------------------------------------------------------------- 地址改写
+
+/// Naver 图床（这里只认自家域名，别的外链原样返回）
+fn is_naver_asset(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.contains("pstatic.net") || lower.contains("naver.com") || lower.contains("naver.net")
+}
+
+/// 封面/原图地址：走 `{base}/api/img?u=` 让后端代取。
+/// 手机往往连不上 Naver CDN（地域/运营商），但一定连得上自己那台后端。
+pub fn rewrite_image(base: &str, url: &str, proxy: bool) -> String {
+    let url = url.trim();
+    if url.is_empty() {
+        return String::new();
+    }
+    if !proxy || !is_naver_asset(url) {
+        return url.to_string();
+    }
+    let base = base.trim_end_matches('/');
+    if base.is_empty() {
+        return url.to_string();
+    }
+    if url.starts_with(base) {
+        return url.to_string(); // 已经是代理地址，别套两层
+    }
+    format!("{base}/api/img?u={}", encode_component(url))
+}
+
+fn card_from(raw: &CardRaw, base: &str, proxy: bool, rank_fallback: i64) -> CardDto {
+    let episodes = if raw.total_episodes > 0 {
+        raw.total_episodes
+    } else {
+        raw.episodes
+    };
+    let genre = if !raw.genre.trim().is_empty() {
+        raw.genre.trim().to_string()
+    } else {
+        raw.genres
+            .iter()
+            .filter(|g| !g.trim().is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" / ")
+    };
+    CardDto {
+        title_id: raw.title_id,
+        title_name: raw.title_name.trim().to_string(),
+        author: raw.author.trim().to_string(),
+        cover: rewrite_image(base, &raw.thumbnail_url, proxy),
+        star_score: if raw.star_score > 0.0 {
+            raw.star_score
+        } else {
+            0.0
+        },
+        genre,
+        finished: raw.finish,
+        adult: raw.adult,
+        is_new: raw.is_new,
+        episodes,
+        rank: if raw.rank > 0 {
+            raw.rank
+        } else {
+            rank_fallback
+        },
+    }
+}
+
+// ---------------------------------------------------------------- 解析入口
+
+pub fn board_from_raw(
+    raw: &Value,
+    base: &str,
+    proxy: bool,
+    page: i64,
+    limit: i64,
+) -> Result<BoardDto, String> {
+    let r: BoardRaw =
+        serde_json::from_value(raw.clone()).map_err(|e| format!("榜单解析失败：{e}"))?;
+    let items: Vec<CardDto> = r
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, c)| card_from(c, base, proxy, (i + 1) as i64))
+        .collect();
+    let per_page = if r.limit > 0 { r.limit } else { limit };
+    let total_pages = if r.total > 0 && per_page > 0 {
+        (r.total + per_page - 1) / per_page
+    } else {
+        1
+    };
+    Ok(BoardDto {
+        tab: if r.tab.is_empty() { "-".into() } else { r.tab },
+        page: if r.page > 0 { r.page } else { page },
+        limit: per_page,
+        total: r.total,
+        total_pages: total_pages.max(1),
+        items,
+    })
+}
+
+pub fn search_from_raw(raw: &Value, base: &str, proxy: bool) -> Result<SearchDto, String> {
+    let r: SearchRaw =
+        serde_json::from_value(raw.clone()).map_err(|e| format!("搜索解析失败：{e}"))?;
+    let items: Vec<CardDto> = r
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, c)| card_from(c, base, proxy, (i + 1) as i64))
+        .collect();
+    Ok(SearchDto {
+        keyword: r.keyword,
+        page: r.page.max(1),
+        total: r.total,
+        total_pages: r.total_pages.max(1),
+        items,
+    })
+}
+
+pub fn title_from_raw(raw: &Value, base: &str, proxy: bool) -> Result<TitleDto, String> {
+    let r: TitleRaw =
+        serde_json::from_value(raw.clone()).map_err(|e| format!("作品详情解析失败：{e}"))?;
+    let episodes = r
+        .episodes
+        .iter()
+        .map(|e| EpDto {
+            no: e.no,
+            subtitle: e.subtitle.clone(),
+            charge: e.charge,
+            star_score: e.star_score.unwrap_or(0.0),
+            date: e.service_date_description.clone(),
+        })
+        .collect();
+    Ok(TitleDto {
+        title_id: r.meta.title_id,
+        title_name: r.meta.title_name.trim().to_string(),
+        author: r.meta.author.trim().to_string(),
+        synopsis: r.meta.synopsis.trim().to_string(),
+        genre: r.meta.genre.clone(),
+        cover: rewrite_image(base, &r.meta.thumbnail_url, proxy),
+        finished: r.meta.finished,
+        adult: r.meta.adult,
+        daily_pass: r.meta.daily_pass,
+        total_episodes: r.meta.total_episodes,
+        page: r.page.max(1),
+        total_pages: r.total_pages.max(1),
+        accessible: r.accessible,
+        note: r.note.filter(|s| !s.trim().is_empty()),
+        episodes,
+    })
+}
+
+pub fn preview_from_raw(raw: &Value, base: &str, proxy: bool) -> Result<PreviewDto, String> {
+    let r: PreviewRaw =
+        serde_json::from_value(raw.clone()).map_err(|e| format!("单集解析失败：{e}"))?;
+    let access = if r.access.trim().is_empty() {
+        "error".to_string()
+    } else {
+        r.access.trim().to_string()
+    };
+    let images = r
+        .images
+        .iter()
+        .map(|u| rewrite_image(base, u, proxy))
+        .filter(|u| !u.is_empty())
+        .collect();
+    Ok(PreviewDto {
+        title_id: r.title_id,
+        no: r.no,
+        access_text: access_text(&access),
+        access,
+        note: r.note.filter(|s| !s.trim().is_empty()),
+        subtitle: r.subtitle,
+        images,
+    })
+}
+
+pub fn library_from_raw(raw: &Value, base: &str, proxy: bool) -> Result<LibraryDto, String> {
+    let r: LibraryRaw =
+        serde_json::from_value(raw.clone()).map_err(|e| format!("本地库解析失败：{e}"))?;
+    let items = r
+        .items
+        .iter()
+        .map(|it| LibItemDto {
+            title_id: it.title_id,
+            title_name: it.title_name.clone(),
+            author: it.author.clone(),
+            cover: rewrite_image(base, &it.thumbnail_url, proxy),
+            genre: it.genre.clone(),
+            dir: it.dir.clone(),
+            episodes: it.episodes,
+            episodes_done: it.episodes_done,
+            images: it.images as i64,
+            bytes: it.bytes as i64,
+            bytes_human: human_bytes(it.bytes),
+            updated_at: it.updated_at.clone(),
+            finished: it.finished,
+            storage: if it.storage.is_empty() {
+                "local".into()
+            } else {
+                it.storage.clone()
+            },
+        })
+        .collect();
+    Ok(LibraryDto {
+        total_bytes: r.total_bytes as i64,
+        total_human: human_bytes(r.total_bytes),
+        storage: r.storage,
+        items,
+    })
+}
+
+pub fn jobs_from_raw(raw: &Value) -> Result<Vec<JobDto>, String> {
+    // /api/jobs 正常给数组；空对象/空值当成"没有任务"，别让 UI 报错
+    let r: Vec<JobRaw> = if raw.is_array() {
+        serde_json::from_value(raw.clone()).map_err(|e| format!("任务解析失败：{e}"))?
+    } else {
+        Vec::new()
+    };
+    Ok(r.into_iter()
+        .map(|j| JobDto {
+            id: j.id,
+            title_id: j.title_id,
+            title_name: j.title_name,
+            status: if j.status.is_empty() {
+                "unknown".into()
+            } else {
+                j.status
+            },
+            created_at: j.created_at,
+            images_total: j.images_total,
+            images_done: j.images_done,
+            images_failed: j.images_failed,
+            bytes: j.bytes as i64,
+            bytes_human: human_bytes(j.bytes),
+            episodes_total: j.episodes_total,
+            episodes_done: j.episodes_done,
+        })
+        .collect())
+}
+
+pub fn health_from_raw(raw: &Value, base: &str) -> Result<HealthDto, String> {
+    let r: HealthRaw =
+        serde_json::from_value(raw.clone()).map_err(|e| format!("健康检查解析失败：{e}"))?;
+    Ok(HealthDto {
+        version: r.version,
+        uptime_secs: r.uptime_secs,
+        storage: r.storage,
+        base_url: base.to_string(),
+        remote_base: r.remote_base.filter(|s| !s.trim().is_empty()),
+    })
+}
+
+pub fn glossary_from_raw(raw: &Value) -> Result<GlossaryDto, String> {
+    let r: GlossaryRaw =
+        serde_json::from_value(raw.clone()).map_err(|e| format!("术语表解析失败：{e}"))?;
+    Ok(GlossaryDto {
+        title_id: r.title_id,
+        count: if r.count > 0 {
+            r.count
+        } else {
+            r.terms.len() as i64
+        },
+        rev: r.rev,
+        terms: r
+            .terms
+            .into_iter()
+            .filter(|t| !t.ko.trim().is_empty())
+            .map(|t| TermDto {
+                ko: t.ko,
+                zh: t.zh,
+                note: t.note,
+            })
+            .collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASE: &str = "http://192.168.0.100:8787";
+
+    fn sample(name: &str) -> Value {
+        let raw = match name {
+            "board" => include_str!("../samples/board.json"),
+            "search" => include_str!("../samples/search.json"),
+            "title" => include_str!("../samples/title.json"),
+            "episode" => include_str!("../samples/episode.json"),
+            "library" => include_str!("../samples/library.json"),
+            "jobs" => include_str!("../samples/jobs.json"),
+            "glossary" => include_str!("../samples/glossary.json"),
+            "health" => include_str!("../samples/health.json"),
+            other => panic!("没有样张 {other}"),
+        };
+        serde_json::from_str(raw).expect("样张必须是合法 JSON")
+    }
+
+    #[test]
+    fn board_becomes_cards_with_proxied_covers() {
+        let b = board_from_raw(&sample("board"), BASE, true, 1, 24).unwrap();
+        assert_eq!(b.tab, "ranking");
+        assert!(b.items.len() >= 2);
+        let first = &b.items[0];
+        assert!(first.title_id > 0);
+        assert!(!first.title_name.is_empty());
+        assert!(
+            first.cover.starts_with(&format!("{BASE}/api/img?u=")),
+            "封面应改写成代理地址：{}",
+            first.cover
+        );
+        assert!(first.cover.contains("pstatic.net"));
+        assert!(b.total_pages >= 1);
+    }
+
+    #[test]
+    fn proxy_switch_off_keeps_original_url() {
+        let b = board_from_raw(&sample("board"), BASE, false, 1, 24).unwrap();
+        assert!(b.items[0].cover.starts_with("https://"));
+    }
+
+    #[test]
+    fn rewrite_image_edge_cases() {
+        assert_eq!(rewrite_image(BASE, "", true), "");
+        assert_eq!(
+            rewrite_image(BASE, "https://example.com/a.jpg", true),
+            "https://example.com/a.jpg"
+        );
+        let proxied = rewrite_image(BASE, "https://image-comic.pstatic.net/x.jpg", true);
+        assert!(proxied.starts_with(&format!("{BASE}/api/img?u=https%3A%2F%2F")));
+        // 已经是代理地址就不再套一层
+        assert_eq!(rewrite_image(BASE, &proxied, true), proxied);
+    }
+
+    #[test]
+    fn search_items_join_genres() {
+        let s = search_from_raw(&sample("search"), BASE, true).unwrap();
+        assert!(!s.keyword.is_empty());
+        let card = s.items.first().expect("搜索样张至少一条");
+        assert!(card.title_id > 0);
+        assert!(card.cover.starts_with(&format!("{BASE}/api/img?u=")));
+    }
+
+    #[test]
+    fn title_exposes_episodes_and_meta() {
+        let t = title_from_raw(&sample("title"), BASE, true).unwrap();
+        assert!(t.title_id > 0);
+        assert!(t.total_episodes >= t.episodes.len() as i64);
+        assert!(t.cover.starts_with(&format!("{BASE}/api/img?u=")));
+        assert!(!t.episodes.is_empty());
+        assert!(t.episodes[0].no > 0);
+    }
+
+    #[test]
+    fn preview_maps_access_state() {
+        let p = preview_from_raw(&sample("episode"), BASE, true).unwrap();
+        assert_eq!(p.access, "ok");
+        assert_eq!(p.access_text, "可读");
+        assert!(!p.images.is_empty());
+        assert!(p
+            .images
+            .iter()
+            .all(|u| u.starts_with(&format!("{BASE}/api/img?u="))));
+    }
+
+    #[test]
+    fn library_sizes_are_humanized() {
+        let l = library_from_raw(&sample("library"), BASE, true).unwrap();
+        assert!(!l.items.is_empty());
+        assert!(l.total_human.ends_with('B'));
+        assert!(!l.items[0].bytes_human.is_empty());
+        assert!(!l.items[0].cover.is_empty());
+    }
+
+    #[test]
+    fn jobs_parse() {
+        let j = jobs_from_raw(&sample("jobs")).unwrap();
+        assert_eq!(j.len(), 1);
+        assert_eq!(j[0].status, "running");
+        assert!(j[0].bytes_human.ends_with('B'));
+    }
+
+    #[test]
+    fn glossary_terms_parse() {
+        let g = glossary_from_raw(&sample("glossary")).unwrap();
+        assert_eq!(g.title_id, 857023);
+        assert!(!g.terms.is_empty());
+        assert!(!g.terms[0].ko.is_empty());
+    }
+
+    #[test]
+    fn health_reports_base() {
+        let h = health_from_raw(&sample("health"), BASE).unwrap();
+        assert!(!h.version.is_empty());
+        assert_eq!(h.base_url, BASE);
+    }
+
+    #[test]
+    fn missing_fields_do_not_explode() {
+        let empty = serde_json::json!({});
+        assert!(board_from_raw(&empty, BASE, true, 1, 24).is_ok());
+        assert!(title_from_raw(&empty, BASE, true).is_ok());
+        assert!(library_from_raw(&empty, BASE, true).is_ok());
+        assert!(jobs_from_raw(&empty).is_ok());
+    }
+}

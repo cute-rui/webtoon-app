@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- 设置里存的是后端地址等小配置，备份无妨；登录态之类不在这里 -->
+    <include domain="file" path="webtoon-settings.json" />
+</full-backup-content>

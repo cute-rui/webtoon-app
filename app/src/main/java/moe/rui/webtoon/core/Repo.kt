@@ -1,0 +1,108 @@
+package moe.rui.webtoon.core
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import moe.rui.webtoon.data.BoardDto
+import moe.rui.webtoon.data.GlossaryDto
+import moe.rui.webtoon.data.HealthDto
+import moe.rui.webtoon.data.JobDto
+import moe.rui.webtoon.data.LibraryDto
+import moe.rui.webtoon.data.PreviewDto
+import moe.rui.webtoon.data.SearchDto
+import moe.rui.webtoon.data.SettingsDto
+import moe.rui.webtoon.data.TitleDto
+
+class RepoException(message: String) : Exception(message)
+
+/**
+ * Kotlin 侧唯一碰网络的地方 —— 其实它不碰网络，只是把调用翻译成 Rust 的方法名，
+ * 再把信封拆开。真正的 HTTP、解析、缓存、地址改写都在 Rust 里。
+ */
+object Repo {
+    const val DEFAULT_BASE = "http://192.168.0.100:8787"
+
+    @PublishedApi
+    internal val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        encodeDefaults = true
+        explicitNulls = false
+    }
+
+    private suspend fun callRaw(method: String, args: JsonObject = buildJsonObject { }): String =
+        withContext(Dispatchers.IO) { RustBridge.call(method, args.toString()) }
+
+    @PublishedApi
+    internal inline fun <reified T> parse(text: String): T {
+        val root = runCatching { json.parseToJsonElement(text).jsonObject }
+            .getOrElse { throw RepoException("Rust 返回的不是 JSON：${text.take(120)}") }
+        val ok = root["ok"]?.jsonPrimitive?.booleanOrNull ?: false
+        if (!ok) {
+            throw RepoException(root["error"]?.jsonPrimitive?.contentOrNull ?: "未知错误（返回缺少 error 字段）")
+        }
+        val data = root["data"] ?: throw RepoException("后端没有返回数据")
+        return json.decodeFromJsonElement(kotlinx.serialization.serializer<T>(), data)
+    }
+
+    suspend fun init(filesDir: String, defaultBaseUrl: String = DEFAULT_BASE): SettingsDto =
+        parse(callRaw("init", buildJsonObject {
+            put("filesDir", filesDir)
+            put("defaultBaseUrl", defaultBaseUrl)
+        }))
+
+    suspend fun settings(): SettingsDto = parse(callRaw("settings.get"))
+
+    suspend fun saveSettings(
+        baseUrl: String,
+        pageLimit: Int,
+        proxyImages: Boolean,
+        theme: String,
+    ): SettingsDto = parse(callRaw("settings.set", buildJsonObject {
+        put("baseUrl", baseUrl)
+        put("pageLimit", pageLimit)
+        put("proxyImages", proxyImages)
+        put("theme", theme)
+    }))
+
+    suspend fun health(): HealthDto = parse(callRaw("health"))
+
+    suspend fun board(tab: String = "ranking", page: Int = 1, limit: Int = 24): BoardDto =
+        parse(callRaw("board", buildJsonObject {
+            put("tab", tab)
+            put("page", page)
+            put("limit", limit)
+        }))
+
+    suspend fun search(q: String, page: Int = 1): SearchDto =
+        parse(callRaw("search", buildJsonObject {
+            put("q", q)
+            put("page", page)
+        }))
+
+    suspend fun title(titleId: Long, page: Int = 1): TitleDto =
+        parse(callRaw("title", buildJsonObject {
+            put("titleId", titleId)
+            put("page", page)
+        }))
+
+    suspend fun episode(titleId: Long, no: Long): PreviewDto =
+        parse(callRaw("episode", buildJsonObject {
+            put("titleId", titleId)
+            put("no", no)
+        }))
+
+    suspend fun library(): LibraryDto = parse(callRaw("library"))
+
+    suspend fun jobs(): List<JobDto> = parse(callRaw("jobs"))
+
+    suspend fun glossary(titleId: Long): GlossaryDto =
+        parse(callRaw("glossary", buildJsonObject { put("titleId", titleId) }))
+}

@@ -1,0 +1,128 @@
+package moe.rui.webtoon.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import moe.rui.webtoon.ui.screens.BoardScreen
+import moe.rui.webtoon.ui.screens.LibraryScreen
+import moe.rui.webtoon.ui.screens.PreviewScreen
+import moe.rui.webtoon.ui.screens.SearchScreen
+import moe.rui.webtoon.ui.screens.SettingsScreen
+import moe.rui.webtoon.ui.screens.TitleScreen
+
+private data class TopItem(val route: String, val label: String, val icon: ImageVector)
+
+private val TOP_ITEMS = listOf(
+    TopItem("board", "推荐", Icons.Filled.Home),
+    TopItem("search", "搜索", Icons.Filled.Search),
+    TopItem("library", "本地库", Icons.Filled.List),
+    TopItem("settings", "设置", Icons.Filled.Settings),
+)
+
+private fun titleFor(route: String?): String = when {
+    route == null -> "Webtoon"
+    route.startsWith("title") -> "作品"
+    route.startsWith("preview") -> "阅读"
+    route == "search" -> "搜索"
+    route == "library" -> "本地库"
+    route == "settings" -> "设置"
+    else -> "推荐榜"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WebtoonApp(vm: WebtoonViewModel) {
+    val nav = rememberNavController()
+    val backStack by nav.currentBackStackEntryAsState()
+    val current = backStack?.destination
+    val bootError by vm.bootError.collectAsStateWithLifecycle()
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text(titleFor(current?.route)) }) },
+        bottomBar = {
+            NavigationBar {
+                TOP_ITEMS.forEach { item ->
+                    NavigationBarItem(
+                        selected = current?.hierarchy?.any { it.route == item.route } == true,
+                        onClick = {
+                            nav.navigate(item.route) {
+                                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = { Icon(item.icon, contentDescription = item.label) },
+                        label = { Text(item.label) },
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        Column(modifier = Modifier.padding(padding)) {
+            if (bootError != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = bootError ?: "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    )
+                }
+            }
+            NavHost(
+                navController = nav,
+                startDestination = "board",
+                modifier = Modifier.weight(1f),
+            ) {
+                composable("board") {
+                    BoardScreen(vm) { id -> nav.navigate("title/$id") }
+                }
+                composable("search") {
+                    SearchScreen(vm) { id -> nav.navigate("title/$id") }
+                }
+                composable("library") { LibraryScreen(vm) }
+                composable("settings") { SettingsScreen(vm) }
+                composable("title/{id}") { entry ->
+                    val id = entry.arguments?.getString("id")?.toLongOrNull() ?: 0L
+                    LaunchedEffect(id) { vm.openTitle(id) }
+                    TitleScreen(vm) { titleId, no -> nav.navigate("preview/$titleId/$no") }
+                }
+                composable("preview/{id}/{no}") { entry ->
+                    val id = entry.arguments?.getString("id")?.toLongOrNull() ?: 0L
+                    val no = entry.arguments?.getString("no")?.toLongOrNull() ?: 0L
+                    PreviewScreen(vm, id, no)
+                }
+            }
+        }
+    }
+}

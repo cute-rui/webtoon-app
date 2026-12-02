@@ -1,0 +1,9 @@
+{
+ "ok": true,
+ "version": "0.1.0",
+ "asset": "e200cb80a779a2ea",
+ "uptimeSecs": 377,
+ "outputDir": "output",
+ "storage": "webdav",
+ "remoteBase": "http://127.0.0.1:5245/naver-comic"
+}

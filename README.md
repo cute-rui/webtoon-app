@@ -1,0 +1,128 @@
+# webtoon-app
+
+Android 原生客户端：**UI 用 Kotlin + Jetpack Compose，其余尽可能全在 Rust 里**，通过一层 JNI 对接。
+配套的后端是 [`cute-rui/webtoon-backend`](https://github.com/cute-rui/webtoon-backend)（那个项目负责抓取、翻译、术语表、WebDAV 存储）。
+
+> 这个仓库**不在本机编译**：编译、交叉编译、APK 打包、单元测试全部由 GitHub Actions 完成。
+> 本机只允许跑 Rust 的 `cargo test`（纯主机逻辑，不需要 Android SDK / NDK）。
+
+---
+
+## 1. 分工：谁做什么
+
+| 层 | 语言 | 负责 |
+| --- | --- | --- |
+| UI | Kotlin / Compose | 列表、卡片、图片、导航、输入框、主题、状态渲染 |
+| 业务 | **Rust**（`libwebtoon_core.so`） | HTTP 客户端、JSON 模型与容错解析、后端地址与设置持久化、图片地址改写（走 `/api/img` 代理）、访问状态→中文文案、分页/上限裁剪、错误归一化、panic 兜底 |
+| 契约 | JNI + JSON 字符串 | `nativeCall(method, argsJson) -> envelopeJson`，一个方法进、一个信封出 |
+
+Kotlin 侧**没有** OkHttp/Retrofit/kotlinx-serialization 网络栈：只有 `RustBridge`（`external fun`）和 `Repo`（拆信封、转成 `StateFlow`）。图片用 Coil 加载，地址已经是 Rust 改写过的后端代理，手机不直连 Naver CDN。
+
+```
+┌──────────────────────── App (Kotlin/Compose) ────────────────────────┐
+│ MainActivity → WebtoonViewModel(StateFlow) → Screens                 │
+│                     │                                                 │
+│                     └─ Repo ── RustBridge.nativeCall(method, args) ───┼──┐
+└──────────────────────────────────────────────────────────────────────┘  │ JNI
+                                                                          ▼
+┌──────────────────────── libwebtoon_core.so (Rust) ───────────────────┐
+│ call() → dispatch() → api.rs (ureq + rustls)  ── HTTP ──► 后端        │
+│                     └→ model.rs（解析 + 地址改写 + 文案 + 体积）        │
+│                     └→ settings.rs（filesDir/webtoon-settings.json）  │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 2. 目录
+
+```
+app/                       Android 应用模块（Compose）
+  src/main/java/moe/rui/webtoon/
+    MainActivity.kt        唯一 Activity
+    core/RustBridge.kt     JNI 入口（字符串进出 + 错误兜底）
+    core/Repo.kt           拆信封 → DTO，唯一"调 Rust"的地方
+    data/Dto.kt            与 Rust 输出一一对应的 @Serializable 模型
+    ui/WebtoonViewModel.kt 状态（StateFlow）+ 调用
+    ui/WebtoonApp.kt       Scaffold + 底部导航 + NavHost
+    ui/screens/*.kt        推荐榜 / 搜索 / 作品详情 / 阅读 / 本地库 / 设置
+    ui/components/*.kt     封面、加载、错误、空态、标签
+  src/test/…              JVM 单测（DTO 契约 + 信封解析）
+rust/                      Rust 核心（cdylib + rlib）
+  src/lib.rs               call()/dispatch()/上下文/设置
+  src/api.rs               ureq 客户端 + 业务方法
+  src/model.rs             后端 JSON → App DTO（含样张测试）
+  src/settings.rs          设置读写与归一化
+  src/util.rs              百分号编码 / 体积 / 访问状态 / 分页裁剪
+  src/jni_bridge.rs        Java_moe_rui_webtoon_core_RustBridge_nativeCall
+  samples/*.json           真实后端响应样张（测试用）
+  tests/smoke.rs           对外 API 冒烟
+scripts/build-rust-android.sh   cargo-ndk 交叉编译（CI 调用）
+.github/workflows/ci.yml        rust 测试 + APK 构建
+```
+
+---
+
+## 3. Rust ↔ Kotlin 契约
+
+所有方法返回同一个信封：`{"ok":true,"data":…}` / `{"ok":false,"error":"…"}`。
+Kotlin 侧 `Repo.parse<T>()` 统一拆包，`!ok` 时抛 `RepoException(message)`。
+
+| method | args | data |
+| --- | --- | --- |
+| `init` | `{filesDir, defaultBaseUrl}` | `{version, settings}` |
+| `settings.get` | `{}` | `SettingsDto` |
+| `settings.set` | `{baseUrl?, pageLimit?, proxyImages?, theme?}` | `SettingsDto` |
+| `health` | `{}` | `{version, uptimeSecs, storage, baseUrl, remoteBase}` |
+| `board` | `{tab, page, limit}` | `{tab,page,limit,total,totalPages,items[]}` |
+| `search` | `{q, page}` | `{keyword,page,total,totalPages,items[]}` |
+| `title` | `{titleId, page}` | 作品元信息 + 单集分页 |
+| `episode` | `{titleId, no}` | `{access, accessText, subtitle, images[]}` |
+| `library` | `{}` | `{totalBytes,totalHuman,storage,items[]}` |
+| `jobs` | `{}` | `JobDto[]` |
+| `glossary` | `{titleId}` | `{titleId,count,rev,terms[]}` |
+
+`tab` 取值：`ranking / weekday / new / finished / genre / brand / daily`（Rust 侧校验，未知值直接报错，不发请求）。
+
+---
+
+## 4. 默认配置
+
+- 默认后端：`http://192.168.0.100:8787`（设置页可改，写进 `filesDir/webtoon-settings.json`）
+- 明文 HTTP：`AndroidManifest` 里 `usesCleartextTraffic="true"`，因为局域网后端一般没有证书
+- 图片代理：默认开（`proxyImages=true`）→ 封面/原图变成 `{base}/api/img?u=…`
+
+---
+
+## 5. CI（本地不编译）
+
+`.github/workflows/ci.yml` 两个 job：
+
+1. **rust**（ubuntu-latest）
+   `cargo fmt --check` → `cargo clippy -D warnings` → `cargo test --all-targets`
+   *真正的 rust-only 测试*：URL 编码、体积文案、访问状态映射、分页裁剪、设置读写、后端样张解析、错误信封、panic 兜底。
+2. **android**（`needs: rust`）
+   JDK 17 → Android SDK + NDK 27 → `cargo-ndk` 交叉编译 `arm64-v8a / armeabi-v7a / x86_64` →
+   `gradle :app:assembleDebug :app:testDebugUnitTest` → 上传 `webtoon-app-debug-apk` 与测试报告。
+
+取 APK：仓库 **Actions → 最近一次 ci → Artifacts → webtoon-app-debug-apk**。
+
+想在本机跑（不推荐，本仓约定不本地构建）：
+
+```bash
+# Rust 逻辑测试（不需要 Android 工具链）
+cd rust && cargo test
+
+# 真要出 APK（需要 JDK17 + Android SDK/NDK + cargo-ndk）
+./scripts/build-rust-android.sh
+gradle :app:assembleDebug
+```
+
+---
+
+## 6. 已知边界
+
+- App 是**只读客户端**：下载、翻译、OCR、术语表维护都在后端，客户端不建任务。
+- 没有登录/多用户：默认整台后端只有一份数据，和面板共用。
+- 阅读页是竖向长条（webtoon 本来的排版），没有做分页阅读器。
+- 主题跟随系统或手选，不做动态取色。

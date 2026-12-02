@@ -1,0 +1,46 @@
+{
+ "meta": {
+  "titleId": 857023,
+  "titleName": "인외 콤플렉스",
+  "author": "네이버웹툰 작가",
+  "thumbnailUrl": "https://shared-comic.pstatic.net/thumb/webtoon/857023/thumbnail/thumbnail_IMAG21_55644fcb-ca6f-4469-a2e8-f3d86b310025.jpg",
+  "synopsis": "인간에게는 흥미를 느끼지 못했던 당신을 위하여 모든 종류의 인외를 준비해 보았습니다.당신의 가능(?)을 시험하세요.본 작품은 여러 작가님들이 회차마다 각자의 인외 이야기를 선보이는 단편선입니다.",
+  "genre": "剧情",
+  "totalEpisodes": 12,
+  "finished": false,
+  "dailyPass": false,
+  "adult": false
+ },
+ "page": 1,
+ "totalPages": 1,
+ "accessible": true,
+ "episodes": [
+  {
+   "no": 12,
+   "subtitle": "11화. 공철진 작가 - 라스트 퍼레이드",
+   "thumbnailUrl": "https://image-comic.pstatic.net/webtoon/857023/12/thumbnail_202x120_0c7d0cd8-e56a-4659-a23f-9fe2a1cc3c3e.jpg",
+   "starScore": 9.844,
+   "charge": false,
+   "serviceDateDescription": "26.12.02",
+   "volumeNo": null
+  },
+  {
+   "no": 11,
+   "subtitle": "10화. 함영서 작가 - (실화) 방탈출카페 직원인데",
+   "thumbnailUrl": "https://image-comic.pstatic.net/webtoon/857023/11/thumbnail_202x120_605f5aa1-f903-464a-b16b-0a7dcc58883a.jpg",
+   "starScore": 9.78367,
+   "charge": false,
+   "serviceDateDescription": "26.11.30",
+   "volumeNo": null
+  },
+  {
+   "no": 10,
+   "subtitle": "9화. 백작 작가 - 악마 새",
+   "thumbnailUrl": "https://image-comic.pstatic.net/webtoon/857023/10/thumbnail_202x120_bbce2db0-7378-4aae-b264-935e9e8525ef.jpg",
+   "starScore": 9.79441,
+   "charge": false,
+   "serviceDateDescription": "26.11.28",
+   "volumeNo": null
+  }
+ ]
+}

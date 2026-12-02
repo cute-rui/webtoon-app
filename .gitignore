@@ -1,0 +1,14 @@
+# Gradle / AGP
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+
+# Rust 构建产物（CI 里 cargo-ndk 现编现放，不入库）
+rust/target/
+app/src/main/jniLibs/
+*.so
+
+# 系统垃圾
+.DS_Store

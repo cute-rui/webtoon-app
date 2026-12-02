@@ -1,0 +1,65 @@
+{
+ "tab": "ranking",
+ "week": "mon",
+ "genre": "DRAMA",
+ "generatedAt": "2026-12-02T23:48:54.885604209+08:00",
+ "total": 1048,
+ "page": 1,
+ "limit": 2,
+ "items": [
+  {
+   "titleId": 853278,
+   "titleName": "나의 경험",
+   "author": "윤박",
+   "thumbnailUrl": "https://image-comic.pstatic.net/webtoon/853278/thumbnail/thumbnail_IMAG21_cf968ba7-05ce-4849-8f9f-ea2ca7b45d9c.jpg",
+   "starScore": 9.8753,
+   "score": 100.0,
+   "genre": "纯情",
+   "sources": [
+    "weekday",
+    "genre"
+   ],
+   "weekdays": [
+    "thu"
+   ],
+   "sourceRanks": {
+    "genre:PURE:1": 0,
+    "weekday:thu": 0
+   },
+   "finish": false,
+   "new": false,
+   "up": true,
+   "adult": true,
+   "totalEpisodes": 0,
+   "rank": 1
+  },
+  {
+   "titleId": 812354,
+   "titleName": "육아일기",
+   "author": "자까",
+   "thumbnailUrl": "https://image-comic.pstatic.net/webtoon/812354/thumbnail/thumbnail_IMAG21_2896806f-bd3e-48af-b7e2-8e380ff702a4.jpg",
+   "starScore": 9.9637,
+   "score": 99.5,
+   "genre": "日常",
+   "sources": [
+    "weekday",
+    "genre"
+   ],
+   "weekdays": [
+    "thu",
+    "sun"
+   ],
+   "sourceRanks": {
+    "weekday:sun": 1,
+    "genre:DAILY:1": 0,
+    "weekday:thu": 3
+   },
+   "finish": false,
+   "new": false,
+   "up": true,
+   "adult": false,
+   "totalEpisodes": 0,
+   "rank": 2
+  }
+ ]
+}
