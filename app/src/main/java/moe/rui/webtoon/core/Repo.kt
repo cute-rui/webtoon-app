@@ -49,7 +49,9 @@ object Repo {
             throw RepoException(root["error"]?.jsonPrimitive?.contentOrNull ?: "未知错误（返回缺少 error 字段）")
         }
         val data = root["data"] ?: throw RepoException("后端没有返回数据")
-        return json.decodeFromJsonElement(kotlinx.serialization.serializer<T>(), data)
+        // 用 decodeFromString 而不是 decodeFromJsonElement：前者是 Json 的成员函数，
+        // 不依赖扩展函数的 import 解析，跨版本最稳
+        return json.decodeFromString<T>(data.toString())
     }
 
     suspend fun init(filesDir: String, defaultBaseUrl: String = DEFAULT_BASE): SettingsDto =

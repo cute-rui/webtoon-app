@@ -99,6 +99,13 @@ jobs:
           gradle --no-daemon --stacktrace --console=plain \
             :app:assembleDebug :app:testDebugUnitTest 2>&1 | tee gradle-build.log
 
+      - name: 摘出编译错误（写成 annotation，公共仓库可经 API 读取）
+        if: failure()
+        run: |
+          grep -E "^(e: |.*(error:|错误:))" gradle-build.log | head -n 25 | while IFS= read -r line; do
+            echo "::error::$line"
+          done || true
+
       - name: 上传构建日志（失败时排查用）
         if: always()
         uses: actions/upload-artifact@v4
