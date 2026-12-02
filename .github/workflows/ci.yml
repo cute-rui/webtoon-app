@@ -94,7 +94,18 @@ jobs:
           gradle-version: '8.9'
 
       - name: 构建 debug APK + 跑 JVM 单测
-        run: gradle --no-daemon --stacktrace :app:assembleDebug :app:testDebugUnitTest
+        run: |
+          set -o pipefail
+          gradle --no-daemon --stacktrace --console=plain \
+            :app:assembleDebug :app:testDebugUnitTest 2>&1 | tee gradle-build.log
+
+      - name: 上传构建日志（失败时排查用）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-build-log
+          path: gradle-build.log
+          if-no-files-found: ignore
 
       - name: 收集测试报告
         if: always()
