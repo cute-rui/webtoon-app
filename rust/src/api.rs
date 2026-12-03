@@ -142,6 +142,46 @@ pub fn glossary(base: &str, title_id: i64) -> Result<GlossaryDto, String> {
     glossary_from_raw(&raw)
 }
 
+fn post_json(base: &str, path: &str, body: &serde_json::Value) -> Result<Value, String> {
+    let url = format!("{}{}", base.trim_end_matches('/'), path);
+    match AGENT.post(&url).send_json(body.clone()) {
+        Ok(resp) => resp
+            .into_json::<Value>()
+            .map_err(|e| format!("后端返回的不是 JSON（{path}）：{e}")),
+        Err(ureq::Error::Status(code, resp)) => {
+            let body = resp.into_string().unwrap_or_default();
+            Err(format!(
+                "后端 HTTP {code}（{path}）：{}",
+                truncate(body.trim(), 160)
+            ))
+        }
+        Err(ureq::Error::Transport(t)) => Err(format!("连不上后端：{t}")),
+    }
+}
+
+/// 取一集每页的译文（读后端缓存，不触发模型）
+pub fn episode_translation(
+    base: &str,
+    title_id: i64,
+    no: i64,
+) -> Result<EpisodeTranslationDto, String> {
+    let raw = get_json(
+        base,
+        "/api/translate/episode",
+        &[("titleId", title_id.to_string()), ("no", no.to_string())],
+    )?;
+    serde_json::from_value(raw).map_err(|e| format!("译文解析失败：{e}"))
+}
+
+/// 让后端开始翻译这一集（没开始才会真正干活；已在跑就直接返回进度）
+pub fn start_episode_translation(base: &str, title_id: i64, no: i64) -> Result<Value, String> {
+    post_json(
+        base,
+        "/api/translate/episode",
+        &serde_json::json!({ "titleId": title_id, "no": no }),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

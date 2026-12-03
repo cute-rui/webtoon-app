@@ -729,3 +729,148 @@ mod tests {
         assert!(jobs_from_raw(&empty).is_ok());
     }
 }
+
+// ---------------------------------------------------------------- 图内译注 / 审校
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OcrBlockDto {
+    #[serde(default)]
+    pub text: String,
+    /// 视觉识图模式由模型直接给译文；tesseract 模式下为空
+    #[serde(default)]
+    pub cn: Option<String>,
+    #[serde(default)]
+    pub x: u32,
+    #[serde(default)]
+    pub y: u32,
+    #[serde(default)]
+    pub w: u32,
+    #[serde(default)]
+    pub h: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OcrPageDto {
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub blocks: Vec<OcrBlockDto>,
+    #[serde(default)]
+    pub cached: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OcrBatchItemDto {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub result: Option<OcrPageDto>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewBlock {
+    #[serde(default)]
+    pub ko: String,
+    #[serde(default)]
+    pub zh: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewPageIn {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub blocks: Vec<ReviewBlock>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewIssueDto {
+    #[serde(default)]
+    pub page: i64,
+    #[serde(default)]
+    pub ko: String,
+    #[serde(default)]
+    pub old: String,
+    #[serde(default)]
+    pub new: String,
+    #[serde(default)]
+    pub why: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewPageOut {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub blocks: Vec<ReviewBlock>,
+    #[serde(default)]
+    pub changed: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewOutDto {
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub pages: Vec<ReviewPageOut>,
+    #[serde(default)]
+    pub issues: Vec<ReviewIssueDto>,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub applied: Vec<(String, String)>,
+}
+
+/// 一集里每页的译文（后端算好的，App 只负责画）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpisodePageDto {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub translated: bool,
+    #[serde(default)]
+    pub page: Option<OcrPageDto>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpisodeTranslationDto {
+    #[serde(default)]
+    pub title_id: i64,
+    #[serde(default)]
+    pub no: i64,
+    /// idle | running | done
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub pages_total: i64,
+    #[serde(default)]
+    pub pages_translated: i64,
+    #[serde(default)]
+    pub pages: Vec<EpisodePageDto>,
+}
+
+impl EpisodeTranslationDto {
+    pub fn as_map(&self) -> std::collections::HashMap<String, OcrPageDto> {
+        self.pages
+            .iter()
+            .filter(|p| p.translated)
+            .filter_map(|p| p.page.clone().map(|page| (p.url.clone(), page)))
+            .collect()
+    }
+}

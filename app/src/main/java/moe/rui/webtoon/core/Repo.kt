@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import moe.rui.webtoon.data.BoardDto
+import moe.rui.webtoon.data.EpisodeTranslationDto
 import moe.rui.webtoon.data.GlossaryDto
 import moe.rui.webtoon.data.HealthDto
 import moe.rui.webtoon.data.JobDto
@@ -107,4 +108,18 @@ object Repo {
 
     suspend fun glossary(titleId: Long): GlossaryDto =
         parse(callRaw("glossary", buildJsonObject { put("titleId", titleId) }))
+
+    /** 这一集每页的译文（读后端缓存；没译过的页 translated=false） */
+    suspend fun episodeTranslation(titleId: Long, no: Long): EpisodeTranslationDto =
+        parse(callRaw("translate.episode.get", buildJsonObject {
+            put("titleId", titleId)
+            put("no", no)
+        }))
+
+    /** 让后端开始翻译这一集（已在跑就只是取进度）—— 前端只负责"点一下" */
+    suspend fun startEpisodeTranslation(titleId: Long, no: Long): kotlinx.serialization.json.JsonElement =
+        parse(callRaw("translate.episode.start", buildJsonObject {
+            put("titleId", titleId)
+            put("no", no)
+        }))
 }

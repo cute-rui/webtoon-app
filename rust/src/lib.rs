@@ -105,6 +105,18 @@ fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
             let (base, _) = conn()?;
             Ok(to_value(&api::jobs(&base)?)?)
         }
+        "translate.episode.get" => {
+            let (base, _) = conn()?;
+            let id = int_arg(args, "titleId").ok_or_else(|| "缺 titleId".to_string())?;
+            let no = int_arg(args, "no").ok_or_else(|| "缺 no".to_string())?;
+            Ok(to_value(&api::episode_translation(&base, id, no)?)?)
+        }
+        "translate.episode.start" => {
+            let (base, _) = conn()?;
+            let id = int_arg(args, "titleId").ok_or_else(|| "缺 titleId".to_string())?;
+            let no = int_arg(args, "no").ok_or_else(|| "缺 no".to_string())?;
+            Ok(api::start_episode_translation(&base, id, no)?)
+        }
         "glossary" => {
             let (base, _) = conn()?;
             let id = int_arg(args, "titleId").ok_or_else(|| "缺 titleId".to_string())?;

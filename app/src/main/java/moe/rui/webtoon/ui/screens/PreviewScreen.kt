@@ -1,5 +1,23 @@
 package moe.rui.webtoon.ui.screens
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.Alignment
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,7 +49,42 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long) {
     LaunchedEffect(titleId, no) { vm.openEpisode(titleId, no) }
 
     val data = state.data
+    val tr by vm.translate.collectAsStateWithLifecycle()
+    var trOn by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(titleId, no, trOn) {
+        if (trOn) vm.ensureTranslation(titleId, no) else vm.stopTranslation()
+    }
+    DisposableEffect(Unit) { onDispose { vm.stopTranslation() } }
+
     Column(modifier = Modifier.fillMaxSize()) {
+        if (data != null && data.access == "ok" && data.images.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FilterChip(
+                    selected = trOn,
+                    onClick = { trOn = !trOn },
+                    label = { Text(if (trOn) "译注：开" else "译注：关") },
+                )
+                Text(
+                    text = when {
+                        tr.error != null -> "翻译出错：${tr.error}"
+                        tr.status == "loading" -> "正在问后端要译文…"
+                        tr.active -> "后端翻译中 ${tr.translated}/${tr.total} 页"
+                        tr.total > 0 -> "已译 ${tr.translated}/${tr.total} 页"
+                        else -> "点一下让后端翻译这一集"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (tr.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
         val body = Modifier.weight(1f)
         when {
             state.loading -> LoadingPane(body, "解析原图地址…")
@@ -47,12 +100,31 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long) {
             )
             else -> LazyColumn(modifier = body) {
                 items(count = data.images.size) { index ->
-                    AsyncImage(
-                        model = data.images[index],
-                        contentDescription = "第 ${index + 1} 张",
-                        contentScale = ContentScale.FillWidth,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    val url = data.images[index]
+                    val pageTr = tr.pages[url]
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        AsyncImage(
+                            model = url,
+                            contentDescription = "第 ${index + 1} 张",
+                            contentScale = ContentScale.FillWidth,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (trOn && pageTr != null) {
+                            OcrOverlay(page = pageTr)
+                        } else if (trOn && tr.active) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.55f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Text("译文生成中…", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -69,5 +141,30 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long) {
                 .fillMaxWidth()
                 .padding(8.dp),
         )
+    }
+}
+
+/** 把后端给的译文按气泡坐标贴到图上（坐标是原图像素，按显示宽度等比缩放） */
+@Composable
+private fun OcrOverlay(page: moe.rui.webtoon.data.OcrPageDto) {
+    if (page.width <= 0 || page.blocks.isEmpty()) return
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val scale = maxWidth.value / page.width      // dp / px
+        page.blocks.forEach { b ->
+            val cn = b.cn?.takeIf { it.isNotBlank() } ?: return@forEach
+            if (b.w <= 0 || b.h <= 0) return@forEach
+            val fs = (b.h * scale * 0.42f).coerceIn(9f, 20f)
+            Text(
+                text = cn,
+                fontSize = fs.sp,
+                lineHeight = (fs * 1.15f).sp,
+                color = androidx.compose.ui.graphics.Color(0xFF0B0F14),
+                modifier = Modifier
+                    .offset(x = (b.x * scale).dp, y = (b.y * scale).dp)
+                    .widthIn(max = (b.w * scale * 1.8f).dp)
+                    .background(androidx.compose.ui.graphics.Color(0xF2FFFFFF), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 3.dp, vertical = 1.dp),
+            )
+        }
     }
 }

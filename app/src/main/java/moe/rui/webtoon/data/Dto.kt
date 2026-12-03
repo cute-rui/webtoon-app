@@ -153,3 +153,44 @@ data class GlossaryDto(
     val rev: String = "",
     val terms: List<TermDto> = emptyList(),
 )
+
+@Serializable
+data class OcrBlockDto(
+    val text: String = "",
+    val cn: String? = null,
+    val x: Int = 0,
+    val y: Int = 0,
+    val w: Int = 0,
+    val h: Int = 0,
+)
+
+@Serializable
+data class OcrPageDto(
+    val width: Int = 0,
+    val height: Int = 0,
+    val blocks: List<OcrBlockDto> = emptyList(),
+)
+
+@Serializable
+data class EpisodePageDto(
+    val url: String = "",
+    val translated: Boolean = false,
+    val page: OcrPageDto? = null,
+)
+
+/** 一集的译文（后端算好的；App 只负责触发 + 轮询 + 画） */
+@Serializable
+data class EpisodeTranslationDto(
+    val titleId: Long = 0,
+    val no: Long = 0,
+    /** idle | running | done */
+    val status: String = "idle",
+    val pagesTotal: Int = 0,
+    val pagesTranslated: Int = 0,
+    val pages: List<EpisodePageDto> = emptyList(),
+) {
+    fun pageMap(): Map<String, OcrPageDto> = pages
+        .filter { it.translated }
+        .mapNotNull { p -> p.page?.let { p.url to it } }
+        .toMap()
+}

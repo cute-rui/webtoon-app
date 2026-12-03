@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import moe.rui.webtoon.core.Repo
@@ -16,6 +18,7 @@ import moe.rui.webtoon.data.LibraryDto
 import moe.rui.webtoon.data.PreviewDto
 import moe.rui.webtoon.data.SearchDto
 import moe.rui.webtoon.data.SettingsDto
+import moe.rui.webtoon.data.OcrPageDto
 import moe.rui.webtoon.data.TitleDto
 
 /** 三态：加载中 / 成功 / 失败。UI 只按这个渲染，不再各自造轮子。 */
@@ -69,6 +72,11 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _glossary = MutableStateFlow(UiState<GlossaryDto>())
     val glossary: StateFlow<UiState<GlossaryDto>> = _glossary.asStateFlow()
+
+    /** 图内译注：后端算好的译文 + 进度（App 只负责触发和画） */
+    private val _translate = MutableStateFlow(TranslateState())
+    val translate: StateFlow<TranslateState> = _translate.asStateFlow()
+    private var trJob: Job? = null
 
     private val _savingSettings = MutableStateFlow(false)
     val savingSettings: StateFlow<Boolean> = _savingSettings.asStateFlow()
@@ -146,6 +154,47 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
         load(_preview) { Repo.episode(titleId, no) }
     }
 
+    // ---------------------------------------------------------------- 图内译注（后端翻译）
+
+    /**
+     * 打开阅读页并开启「译注」时调用：
+     *   1. 先问后端这一集译了多少（读缓存，不花钱）；
+     *   2. 没译完就让后端开始（前端只发一个触发请求，真正的识图/审校都在后端）；
+     *   3. 每 2 秒拉一次进度，把已经好的页面塞进状态里，UI 直接画。
+     */
+    fun ensureTranslation(titleId: Long, no: Long) {
+        if (trJob?.isActive == true) return
+        trJob = viewModelScope.launch {
+            _translate.value = TranslateState(active = true, status = "loading")
+            val first = runCatching { Repo.episodeTranslation(titleId, no) }.getOrNull()
+            if (first != null) {
+                _translate.value = first.toState(active = first.status != "done")
+                if (first.status == "done") return@launch
+            }
+            runCatching { Repo.startEpisodeTranslation(titleId, no) }
+                .onFailure { e ->
+                    _translate.value = _translate.value.copy(active = false, error = e.message ?: "触发翻译失败")
+                    return@launch
+                }
+            repeat(180) {                       // 最多盯 6 分钟
+                delay(2000)
+                val d = runCatching { Repo.episodeTranslation(titleId, no) }
+                    .getOrElse { e ->
+                        _translate.value = _translate.value.copy(active = false, error = e.message ?: "读取译文失败")
+                        return@launch
+                    }
+                _translate.value = d.toState(active = d.status != "done")
+                if (d.status == "done") return@launch
+            }
+        }
+    }
+
+    fun stopTranslation() {
+        trJob?.cancel()
+        trJob = null
+        _translate.value = TranslateState()
+    }
+
     // ---------------------------------------------------------------- 本地库 / 任务
 
     fun refreshLibrary() = load(_library) { Repo.library() }
@@ -183,3 +232,21 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
         _bootError.update { null }
     }
 }
+
+/** 图内译注的状态：pages 的 key 是图片 URL，和阅读页的 data-url 对得上 */
+data class TranslateState(
+    val active: Boolean = false,
+    val status: String = "idle",
+    val total: Int = 0,
+    val translated: Int = 0,
+    val pages: Map<String, OcrPageDto> = emptyMap(),
+    val error: String? = null,
+)
+
+private fun moe.rui.webtoon.data.EpisodeTranslationDto.toState(active: Boolean) = TranslateState(
+    active = active,
+    status = status,
+    total = pagesTotal,
+    translated = pagesTranslated,
+    pages = pageMap(),
+)
