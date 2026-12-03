@@ -126,6 +126,38 @@ gradle :app:assembleDebug
 
 ---
 
+## 6. 发布（tag → GitHub Release）
+
+推一个 `v*` 的 tag，CI 会自己建 Release 并把 APK 挂上去：
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+| 触发 | 产物 | 去向 |
+| --- | --- | --- |
+| push 到 `main` / PR | `webtoon-app-0.0.0-<sha>-debug.apk` | Actions artifact（不出 Release） |
+| push tag `v*` | `webtoon-app-<版本>.apk` + `.sha256` | **GitHub Release**（`generate_release_notes` 自动写变更）+ artifact |
+
+- `versionName` = tag 去掉 `v`（`v1.2.3` → `1.2.3`），`versionCode` = workflow run number，都由 CI 通过环境变量注入 `app/build.gradle.kts`。
+- tag 里带 `-`（如 `v0.1.0-rc1`）会标成 **pre-release**。
+- ABI 打在同一个 universal APK 里：arm64-v8a / armeabi-v7a / x86_64。
+
+### 签名
+
+| 仓库 Secrets | 效果 |
+| --- | --- |
+| `KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` | 用正式 keystore 签 release 包 |
+| 不配 | 退回 **debug 签名**（能 `adb install`，但不是商店/长期签名；升级覆盖安装会因签名不同失败） |
+
+```bash
+# 生成 keystore 并转成 base64 塞进 Secrets
+keytool -genkeypair -v -keystore webtoon-release.jks -alias webtoon \
+  -keyalg RSA -keysize 4096 -validity 10000
+base64 -w0 webtoon-release.jks | pbcopy   # 或 xclip，粘到 KEYSTORE_BASE64
+```
+
 ## 6. 已知边界
 
 - App 是**只读客户端**：下载、翻译、OCR、术语表维护都在后端，客户端不建任务。

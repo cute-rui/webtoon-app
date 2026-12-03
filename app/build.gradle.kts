@@ -5,6 +5,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// 版本号：CI 打 tag 时注入（VERSION_NAME=v1.2.3 → 1.2.3，VERSION_CODE=run_number），
+// 本地不设环境变量就用默认值。
+val ciVersionName: String? = System.getenv("VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
+val ciVersionCode: Int? = System.getenv("VERSION_CODE")?.trim()?.toIntOrNull()
+// 仓库 secrets 里配了 KEYSTORE_BASE64 就出正式签名包，否则退到 debug 签名（保证产物能装）
+val keystoreFile: String? = System.getenv("KEYSTORE_FILE")?.trim()?.takeIf { it.isNotEmpty() }
+
 android {
     namespace = "moe.rui.webtoon"
     compileSdk = 35
@@ -13,8 +20,8 @@ android {
         applicationId = "moe.rui.webtoon"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = ciVersionCode ?: 1
+        versionName = ciVersionName ?: "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -24,9 +31,26 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            if (keystoreFile != null) {
+                storeFile = file(keystoreFile)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = if (keystoreFile != null) {
+                signingConfigs.getByName("release")
+            } else {
+                // 没配 keystore：用 debug 签名，至少 adb install 能装
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

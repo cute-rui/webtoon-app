@@ -6,8 +6,12 @@ name: ci
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]          # v1.2.3 / v0.1.0-rc1 都会触发「打 Release」
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write           # softprops/action-gh-release 建 release 用
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -93,11 +97,72 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: 构建 debug APK + 跑 JVM 单测
+      - name: 计算版本号（tag → 正式版，分支 → 快照版）
+        id: ver
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            echo "is_release=true" >> "$GITHUB_OUTPUT"
+          else
+            VERSION="0.0.0-${GITHUB_SHA::7}"
+            echo "is_release=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "name=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "版本: $VERSION (run #${{ github.run_number }})"
+
+      - name: 准备签名（有 KEYSTORE_BASE64 用正式签名，否则 debug 签名）
+        id: sign
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KS_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "${KS_B64:-}" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            {
+              echo "KEYSTORE_FILE=$RUNNER_TEMP/release.keystore"
+              echo "KEYSTORE_PASSWORD=$KS_PASS"
+              echo "KEY_ALIAS=$KS_ALIAS"
+              echo "KEY_PASSWORD=$KS_KEY_PASS"
+            } >> "$GITHUB_ENV"
+            echo "signed=release" >> "$GITHUB_OUTPUT"
+            echo "用仓库 keystore 签名"
+          else
+            echo "signed=debug" >> "$GITHUB_OUTPUT"
+            echo "没配 KEYSTORE_BASE64，release 包用 debug 签名（能装，不是商店签名）"
+          fi
+
+      - name: 构建 APK + 跑 JVM 单测
+        env:
+          VERSION_NAME: ${{ steps.ver.outputs.name }}
+          VERSION_CODE: ${{ steps.ver.outputs.code }}
         run: |
           set -o pipefail
-          gradle --no-daemon --stacktrace --console=plain \
-            :app:assembleDebug :app:testDebugUnitTest 2>&1 | tee gradle-build.log
+          if [ "${{ steps.ver.outputs.is_release }}" = "true" ]; then
+            TASKS=":app:assembleRelease :app:testDebugUnitTest"
+          else
+            TASKS=":app:assembleDebug :app:testDebugUnitTest"
+          fi
+          echo "gradle $TASKS"
+          gradle --no-daemon --stacktrace --console=plain $TASKS 2>&1 | tee gradle-build.log
+
+      - name: 收集产物（APK + sha256）
+        run: |
+          mkdir -p dist
+          V="${{ steps.ver.outputs.name }}"
+          if [ "${{ steps.ver.outputs.is_release }}" = "true" ]; then
+            SRC=app/build/outputs/apk/release/app-release.apk
+            OUT="dist/webtoon-app-${V}.apk"
+          else
+            SRC=app/build/outputs/apk/debug/app-debug.apk
+            OUT="dist/webtoon-app-${V}-debug.apk"
+          fi
+          cp "$SRC" "$OUT"
+          (cd dist && sha256sum "$(basename "$OUT")" > "$(basename "$OUT").sha256")
+          ls -lh dist
+          echo "APK_VERSION=$V" >> "$GITHUB_ENV"
 
       - name: 摘出编译错误（写成 annotation，公共仓库可经 API 读取）
         if: failure()
@@ -122,9 +187,29 @@ jobs:
           path: app/build/reports/tests/
           if-no-files-found: ignore
 
-      - name: 上传 APK
+      - name: 上传 APK（workflow artifact）
         uses: actions/upload-artifact@v4
         with:
-          name: webtoon-app-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: webtoon-app-apk-${{ steps.ver.outputs.name }}
+          path: dist/*
           if-no-files-found: error
+
+      - name: 打 tag 时创建 GitHub Release 并附上 APK
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            dist/*.apk
+            dist/*.sha256
+          body: |
+            Android 客户端（Compose UI + Rust 核心，JNI）
+
+            - 版本：`${{ steps.ver.outputs.name }}`（versionCode `${{ steps.ver.outputs.code }}`）
+            - 签名：`${{ steps.sign.outputs.signed }}`
+            - ABI：arm64-v8a / armeabi-v7a / x86_64（单个 universal APK）
+            - 安装：`adb install -r webtoon-app-${{ steps.ver.outputs.name }}.apk`
+            - 首启在「设置」里填后端地址（例如 `https://local.comic.violet.moe`）
