@@ -26,6 +26,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import moe.rui.webtoon.ui.LocalImmersiveBars
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -55,7 +58,29 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long) {
     LaunchedEffect(titleId, no, trOn) {
         if (trOn) vm.ensureTranslation(titleId, no) else vm.stopTranslation()
     }
-    DisposableEffect(Unit) { onDispose { vm.stopTranslation() } }
+
+    // 沉浸阅读：往下滑收起顶栏/底栏，往上滑恢复；离开这一页一定恢复
+    val setBars = LocalImmersiveBars.current
+    val listState = rememberLazyListState()
+    LaunchedEffect(listState) {
+        var lastIndex = 0
+        var lastOffset = 0
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (index, offset) ->
+                val down = index > lastIndex || (index == lastIndex && offset > lastOffset + 12)
+                val up = index < lastIndex || (index == lastIndex && offset < lastOffset - 12)
+                if (down) setBars(false)
+                if (up) setBars(true)
+                lastIndex = index
+                lastOffset = offset
+            }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            vm.stopTranslation()
+            setBars(true)   // 回列表/详情时把菜单还回去
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (data != null && data.access == "ok" && data.images.isNotEmpty()) {
@@ -98,7 +123,7 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long) {
                 message = listOfNotNull(data.accessText, data.note).joinToString(" · "),
                 modifier = body,
             )
-            else -> LazyColumn(modifier = body) {
+            else -> LazyColumn(modifier = body, state = listState) {
                 items(count = data.images.size) { index ->
                     val url = data.images[index]
                     val pageTr = tr.pages[url]

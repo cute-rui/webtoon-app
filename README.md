@@ -126,6 +126,17 @@ gradle :app:assembleDebug
 
 ---
 
+## 5.1 阅读页的沉浸模式
+
+阅读页（`preview/{id}/{no}`）上下滑动时，顶部标题栏和底部导航会自动收起：
+
+- **向下滑**（看后面的图）→ 顶栏/底栏动画收起，进入沉浸阅读；
+- **向上滑** → 立刻回来；
+- **退出这一页** → 一定恢复（`DisposableEffect` 兜底，不会把菜单留在外面）。
+
+实现是 `LocalImmersiveBars`（CompositionLocal）+ `snapshotFlow { firstVisibleItemIndex to firstVisibleItemScrollOffset }` 判方向，
+外壳用 `AnimatedVisibility` 收起，Scaffold 的 topBar/bottomBar 槽高度跟着动画走。
+
 ## 6. 发布（tag → GitHub Release）
 
 推一个 `v*` 的 tag，CI 会自己建 Release 并把 APK 挂上去：

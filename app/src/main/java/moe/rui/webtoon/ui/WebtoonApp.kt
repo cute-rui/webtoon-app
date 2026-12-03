@@ -18,6 +18,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -63,10 +73,26 @@ fun WebtoonApp(vm: WebtoonViewModel) {
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination
     val bootError by vm.bootError.collectAsStateWithLifecycle()
+    // 沉浸模式：阅读页上下滑动时收起外壳，向上滑/退出时恢复
+    var barsVisible by remember { mutableStateOf(true) }
+    val setBars: (Boolean) -> Unit = remember { { visible -> barsVisible = visible } }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text(titleFor(current?.route)) }) },
+        topBar = {
+            AnimatedVisibility(
+                visible = barsVisible,
+                enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+            ) {
+                TopAppBar(title = { Text(titleFor(current?.route)) })
+            }
+        },
         bottomBar = {
+            AnimatedVisibility(
+                visible = barsVisible,
+                enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+                exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
+            ) {
             NavigationBar {
                 TOP_ITEMS.forEach { item ->
                     NavigationBarItem(
@@ -82,6 +108,7 @@ fun WebtoonApp(vm: WebtoonViewModel) {
                         label = { Text(item.label) },
                     )
                 }
+            }
             }
         },
     ) { padding ->
@@ -99,6 +126,7 @@ fun WebtoonApp(vm: WebtoonViewModel) {
                     )
                 }
             }
+            CompositionLocalProvider(LocalImmersiveBars provides setBars) {
             NavHost(
                 navController = nav,
                 startDestination = "board",
@@ -122,6 +150,7 @@ fun WebtoonApp(vm: WebtoonViewModel) {
                     val no = entry.arguments?.getString("no")?.toLongOrNull() ?: 0L
                     PreviewScreen(vm, id, no)
                 }
+            }
             }
         }
     }
