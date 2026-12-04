@@ -877,3 +877,43 @@ impl EpisodeTranslationDto {
             .collect()
     }
 }
+
+// ---------------------------------------------------------------- 本地库阅读
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryEpisodeDto {
+    /// 目录名，例如 0001_1화. 이 결혼 안 하겠습니다
+    #[serde(default)]
+    pub name: String,
+    /// 从目录名前 4 位解析出来的集号
+    #[serde(default)]
+    pub no: i64,
+    #[serde(default)]
+    pub images: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryEpisodesDto {
+    #[serde(default)]
+    pub dir: String,
+    #[serde(default)]
+    pub episodes: Vec<LibraryEpisodeDto>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalEpisodeDto {
+    #[serde(default)]
+    pub title_id: i64,
+    #[serde(default)]
+    pub no: i64,
+    #[serde(default)]
+    pub subtitle: String,
+    /// 本地图片地址（/files/…，已百分号编码）
+    #[serde(default)]
+    pub images: Vec<String>,
+    #[serde(default)]
+    pub count: i64,
+}

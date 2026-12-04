@@ -197,3 +197,26 @@ data class EpisodeTranslationDto(
         .mapNotNull { p -> p.page?.let { p.url to it } }
         .toMap()
 }
+
+@Serializable
+data class LibraryEpisodeDto(
+    val name: String = "",
+    val no: Long = 0,
+    val images: Int = 0,
+)
+
+@Serializable
+data class LibraryEpisodesDto(
+    val dir: String = "",
+    val episodes: List<LibraryEpisodeDto> = emptyList(),
+)
+
+/** 本地库里的一集：图片地址由后端从磁盘给出 */
+@Serializable
+data class LocalEpisodeDto(
+    val titleId: Long = 0,
+    val no: Long = 0,
+    val subtitle: String = "",
+    val images: List<String> = emptyList(),
+    val count: Int = 0,
+)

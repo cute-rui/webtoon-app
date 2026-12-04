@@ -1,5 +1,6 @@
 package moe.rui.webtoon.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,7 +33,7 @@ import moe.rui.webtoon.ui.components.LoadingPane
 import moe.rui.webtoon.ui.components.Tag
 
 @Composable
-fun LibraryScreen(vm: WebtoonViewModel) {
+fun LibraryScreen(vm: WebtoonViewModel, onOpenDir: (String) -> Unit = {}) {
     val state by vm.library.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.refreshLibrary() }
 
@@ -53,7 +54,7 @@ fun LibraryScreen(vm: WebtoonViewModel) {
             data == null || data.items.isEmpty() -> EmptyPane("还没有下载过作品", body)
             else -> LazyColumn(modifier = body) {
                 items(data.items, key = { it.titleId }) { item ->
-                    LibraryRow(item)
+                    LibraryRow(item, onClick = { onOpenDir(item.dir) })
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 }
             }
@@ -62,10 +63,11 @@ fun LibraryScreen(vm: WebtoonViewModel) {
 }
 
 @Composable
-private fun LibraryRow(item: LibraryItemDto) {
+private fun LibraryRow(item: LibraryItemDto, onClick: () -> Unit = {}) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

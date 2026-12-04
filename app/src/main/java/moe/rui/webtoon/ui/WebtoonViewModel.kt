@@ -18,6 +18,8 @@ import moe.rui.webtoon.data.LibraryDto
 import moe.rui.webtoon.data.PreviewDto
 import moe.rui.webtoon.data.SearchDto
 import moe.rui.webtoon.data.SettingsDto
+import moe.rui.webtoon.data.LibraryEpisodesDto
+import moe.rui.webtoon.data.LocalEpisodeDto
 import moe.rui.webtoon.data.OcrPageDto
 import moe.rui.webtoon.data.TitleDto
 
@@ -68,6 +70,12 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
     val preview: StateFlow<UiState<PreviewDto>> = _preview.asStateFlow()
 
     private val _library = MutableStateFlow(UiState<LibraryDto>())
+    /** 本地库：选中作品的单集列表 */
+    private val _libEps = MutableStateFlow(UiState<LibraryEpisodesDto>())
+    val libEps: StateFlow<UiState<LibraryEpisodesDto>> = _libEps.asStateFlow()
+    /** 本地库：正在读的那一集（图片地址来自后端磁盘） */
+    private val _localEp = MutableStateFlow(UiState<LocalEpisodeDto>())
+    val localEp: StateFlow<UiState<LocalEpisodeDto>> = _localEp.asStateFlow()
     val library: StateFlow<UiState<LibraryDto>> = _library.asStateFlow()
 
     private val _glossary = MutableStateFlow(UiState<GlossaryDto>())
@@ -229,6 +237,12 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshLibrary() = load(_library) { Repo.library() }
 
+    /** 点开本地库某部作品：拉它的单集列表 */
+    fun openLibraryDir(dir: String) = load(_libEps) { Repo.libraryEpisodes(dir) }
+
+    /** 打开本地某一集（图片走 /files/，不联站点） */
+    fun openLocalEpisode(dir: String, no: Long) = load(_localEp) { Repo.libraryEpisode(dir, no) }
+
     // ---------------------------------------------------------------- 术语表
 
     fun openGlossary(titleId: Long) = load(_glossary) { Repo.glossary(titleId) }
@@ -273,6 +287,8 @@ data class TranslateState(
     val windowSize: Int = 20,
     /** 窗口计划（页序号分组），从第一张未译图起每 20 张连续未译页一窗 */
     val windows: List<List<Int>> = emptyList(),
+    /** 按页序号排列的原始译文条目（本地阅读时用它对齐图片） */
+    val pageList: List<moe.rui.webtoon.data.EpisodePageDto> = emptyList(),
     val pages: Map<String, OcrPageDto> = emptyMap(),
     val error: String? = null,
 )
@@ -284,5 +300,6 @@ private fun moe.rui.webtoon.data.EpisodeTranslationDto.toState(active: Boolean) 
     translated = pagesTranslated,
     windowSize = windowSize,
     windows = windows,
+    pageList = pages,
     pages = pageMap(),
 )

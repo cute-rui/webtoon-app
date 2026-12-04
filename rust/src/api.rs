@@ -209,6 +209,48 @@ pub fn start_episode_translation(base: &str, title_id: i64, no: i64) -> Result<V
     )
 }
 
+/// 本地库某部作品的单集列表（只保留有图片的集）
+pub fn library_episodes(base: &str, dir: &str) -> Result<LibraryEpisodesDto, String> {
+    let raw = get_json(base, "/api/library/episodes", &[("dir", dir.to_string())])?;
+    let items = raw
+        .get("episodes")
+        .and_then(|e| e.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut episodes = Vec::new();
+    for it in items {
+        let name = it
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let images = it.get("images").and_then(|v| v.as_i64()).unwrap_or(0);
+        if name.is_empty() || images <= 0 {
+            continue;
+        }
+        let no = name
+            .split('_')
+            .next()
+            .and_then(|s| s.trim_start_matches('0').parse::<i64>().ok())
+            .unwrap_or(0);
+        episodes.push(LibraryEpisodeDto { name, no, images });
+    }
+    Ok(LibraryEpisodesDto {
+        dir: dir.to_string(),
+        episodes,
+    })
+}
+
+/// 本地库里某一集的图片地址（读后端磁盘，不联站点）
+pub fn library_episode(base: &str, dir: &str, no: i64) -> Result<LocalEpisodeDto, String> {
+    let raw = get_json(
+        base,
+        "/api/library/episode",
+        &[("dir", dir.to_string()), ("no", no.to_string())],
+    )?;
+    serde_json::from_value(raw).map_err(|e| format!("本地单集解析失败：{e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

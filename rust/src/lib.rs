@@ -105,6 +105,17 @@ fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
             let (base, _) = conn()?;
             Ok(to_value(&api::jobs(&base)?)?)
         }
+        "library.episodes" => {
+            let (base, _) = conn()?;
+            let dir = str_arg(args, "dir").ok_or_else(|| "缺 dir".to_string())?;
+            Ok(to_value(&api::library_episodes(&base, &dir)?)?)
+        }
+        "library.episode" => {
+            let (base, _) = conn()?;
+            let dir = str_arg(args, "dir").ok_or_else(|| "缺 dir".to_string())?;
+            let no = int_arg(args, "no").ok_or_else(|| "缺 no".to_string())?;
+            Ok(to_value(&api::library_episode(&base, &dir, no)?)?)
+        }
         "translate.texts" => {
             let (base, _) = conn()?;
             let texts: Vec<String> = args

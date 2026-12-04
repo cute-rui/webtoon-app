@@ -47,16 +47,38 @@ import moe.rui.webtoon.ui.components.LoadingPane
  * 图片地址由 Rust 改成走后端代理，手机上不直连 Naver CDN。
  */
 @Composable
-fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long) {
-    val state by vm.preview.collectAsStateWithLifecycle()
-    LaunchedEffect(titleId, no) { vm.openEpisode(titleId, no) }
+fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: String? = null) {
+    val remoteState by vm.preview.collectAsStateWithLifecycle()
+    val localState by vm.localEp.collectAsStateWithLifecycle()
+    LaunchedEffect(localDir, titleId, no) {
+        if (localDir != null) vm.openLocalEpisode(localDir, no) else vm.openEpisode(titleId, no)
+    }
 
-    val data = state.data
+    data class ReaderData(
+        val titleId: Long,
+        val access: String,
+        val accessText: String,
+        val note: String?,
+        val subtitle: String,
+        val images: List<String>,
+    )
+    val state = if (localDir != null) localState else remoteState
+    val data: ReaderData? = if (localDir != null) {
+        localState.data?.let {
+            ReaderData(it.titleId, if (it.images.isEmpty()) "error" else "ok", "", null, it.subtitle, it.images)
+        }
+    } else {
+        remoteState.data?.let {
+            ReaderData(it.titleId, it.access, it.accessText, it.note, it.subtitle, it.images)
+        }
+    }
+    val realTitleId = data?.titleId?.takeIf { it > 0 } ?: titleId
+
     val tr by vm.translate.collectAsStateWithLifecycle()
     var trOn by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(titleId, no, trOn) {
-        if (trOn) vm.ensureTranslation(titleId, no) else vm.stopTranslation()
+    LaunchedEffect(realTitleId, no, trOn) {
+        if (trOn) vm.ensureTranslation(realTitleId, no) else vm.stopTranslation()
     }
 
     // 沉浸阅读：往下滑收起顶栏/底栏，往上滑恢复；离开这一页一定恢复
@@ -112,10 +134,10 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long) {
         }
         val body = Modifier.weight(1f)
         when {
-            state.loading -> LoadingPane(body, "解析原图地址…")
+            state.loading -> LoadingPane(body, if (localDir != null) "读取本地图片…" else "解析原图地址…")
             state.error != null -> ErrorPane(
                 message = state.error ?: "加载失败",
-                onRetry = { vm.openEpisode(titleId, no) },
+                onRetry = { if (localDir != null) vm.openLocalEpisode(localDir, no) else vm.openEpisode(titleId, no) },
                 modifier = body,
             )
             data == null -> EmptyPane("没有数据", body)
@@ -126,7 +148,9 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long) {
             else -> LazyColumn(modifier = body, state = listState) {
                 items(count = data.images.size) { index ->
                     val url = data.images[index]
-                    val pageTr = tr.pages[url]
+                    // 本地阅读的图片地址和后端记录的远端地址不同：本地按「页序号」对齐
+                    val pageTr = if (localDir != null) tr.pageList.getOrNull(index)?.page else tr.pages[url]
+                    val pageReady = if (localDir != null) tr.pageList.getOrNull(index)?.translated == true else tr.pages.containsKey(url)
                     Box(modifier = Modifier.fillMaxWidth()) {
                         AsyncImage(
                             model = url,
@@ -139,10 +163,13 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long) {
                         val allDone = tr.status == "done"
                         val plan = tr.windows
                         val win = plan.firstOrNull { it.contains(index) }
+                        fun translatedAt(i: Int): Boolean =
+                            if (localDir != null) tr.pageList.getOrNull(i)?.translated == true
+                            else tr.pages.containsKey(data.images.getOrNull(i))
                         val winReady = when {
                             allDone -> true
-                            win != null -> win.all { tr.pages.containsKey(data.images.getOrNull(it)) }
-                            else -> pageTr != null   // 不在计划里 = 本来就有译文
+                            win != null -> win.all { translatedAt(it) }
+                            else -> pageReady
                         }
                         if (trOn && pageTr != null && winReady) {
                             OcrOverlay(page = pageTr)

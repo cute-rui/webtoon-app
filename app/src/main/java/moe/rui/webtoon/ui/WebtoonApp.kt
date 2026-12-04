@@ -41,6 +41,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import moe.rui.webtoon.ui.screens.BoardScreen
+import moe.rui.webtoon.ui.screens.LibraryEpisodesScreen
 import moe.rui.webtoon.ui.screens.LibraryScreen
 import moe.rui.webtoon.ui.screens.PreviewScreen
 import moe.rui.webtoon.ui.screens.SearchScreen
@@ -59,7 +60,8 @@ private val TOP_ITEMS = listOf(
 private fun titleFor(route: String?): String = when {
     route == null -> "Webtoon"
     route.startsWith("title") -> "作品"
-    route.startsWith("preview") -> "阅读"
+    route.startsWith("preview") || route.startsWith("local") -> "阅读"
+    route.startsWith("libraryEpisodes") -> "本地单集"
     route == "search" -> "搜索"
     route == "library" -> "本地库"
     route == "settings" -> "设置"
@@ -138,7 +140,22 @@ fun WebtoonApp(vm: WebtoonViewModel) {
                 composable("search") {
                     SearchScreen(vm) { id -> nav.navigate("title/$id") }
                 }
-                composable("library") { LibraryScreen(vm) }
+                composable("library") {
+                    LibraryScreen(vm) { dir ->
+                        nav.navigate("libraryEpisodes/" + android.net.Uri.encode(dir))
+                    }
+                }
+                composable("libraryEpisodes/{dir}") { entry ->
+                    val dir = android.net.Uri.decode(entry.arguments?.getString("dir").orEmpty())
+                    LibraryEpisodesScreen(vm, dir) { no ->
+                        nav.navigate("local/" + android.net.Uri.encode(dir) + "/" + no)
+                    }
+                }
+                composable("local/{dir}/{no}") { entry ->
+                    val dir = android.net.Uri.decode(entry.arguments?.getString("dir").orEmpty())
+                    val no = entry.arguments?.getString("no")?.toLongOrNull() ?: 0L
+                    PreviewScreen(vm, 0L, no, localDir = dir)
+                }
                 composable("settings") { SettingsScreen(vm) }
                 composable("title/{id}") { entry ->
                     val id = entry.arguments?.getString("id")?.toLongOrNull() ?: 0L

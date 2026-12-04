@@ -12,6 +12,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import moe.rui.webtoon.data.BoardDto
 import moe.rui.webtoon.data.EpisodeTranslationDto
+import moe.rui.webtoon.data.LibraryEpisodesDto
+import moe.rui.webtoon.data.LocalEpisodeDto
 import moe.rui.webtoon.data.GlossaryDto
 import moe.rui.webtoon.data.HealthDto
 import moe.rui.webtoon.data.JobDto
@@ -108,6 +110,17 @@ object Repo {
 
     suspend fun glossary(titleId: Long): GlossaryDto =
         parse(callRaw("glossary", buildJsonObject { put("titleId", titleId) }))
+
+    /** 本地库：某部作品的单集（只含有图片的） */
+    suspend fun libraryEpisodes(dir: String): LibraryEpisodesDto =
+        parse(callRaw("library.episodes", buildJsonObject { put("dir", dir) }))
+
+    /** 本地库：某一集按顺序排好的图片地址 */
+    suspend fun libraryEpisode(dir: String, no: Long): LocalEpisodeDto =
+        parse(callRaw("library.episode", buildJsonObject {
+            put("dir", dir)
+            put("no", no)
+        }))
 
     /** 文本翻译（标题 / 简介 / 集标题）：后端带术语表翻，App 只拿结果 */
     suspend fun translate(texts: List<String>, titleId: Long? = null): Map<String, String> =
