@@ -134,16 +134,19 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long) {
                             contentScale = ContentScale.FillWidth,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        // 一窗 = 后端给的 windowSize（默认 20）张连续图；
-                        // 整窗都译完才撤遮罩，未完成的窗继续挂着（预翻译时不再"滚到哪译到哪"）
-                        val size = tr.windowSize.coerceAtLeast(1)
+                        // 窗口计划由后端给：第一窗从第一张未译图起、20 张连续未译页；
+                        // 这一页所在的窗全部有译文了，才渲染 + 撤遮罩。
                         val allDone = tr.status == "done"
-                        val winStart = (index / size) * size
-                        val winEnd = minOf(winStart + size, data.images.size)
-                        val winReady = (winStart until winEnd).all { tr.pages.containsKey(data.images[it]) }
-                        if (trOn && pageTr != null && (winReady || allDone)) {
+                        val plan = tr.windows
+                        val win = plan.firstOrNull { it.contains(index) }
+                        val winReady = when {
+                            allDone -> true
+                            win != null -> win.all { tr.pages.containsKey(data.images.getOrNull(it)) }
+                            else -> pageTr != null   // 不在计划里 = 本来就有译文
+                        }
+                        if (trOn && pageTr != null && winReady) {
                             OcrOverlay(page = pageTr)
-                        } else if (trOn && tr.active && !allDone && !winReady) {
+                        } else if (trOn && tr.active && !winReady) {
                             Box(
                                 modifier = Modifier
                                     .matchParentSize()

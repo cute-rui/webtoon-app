@@ -188,6 +188,8 @@ data class EpisodeTranslationDto(
     val pagesTotal: Int = 0,
     val pagesTranslated: Int = 0,
     val windowSize: Int = 20,
+    /** 后端给的窗口计划：每窗是「页序号」列表，第一窗从第一张未译图起 20 张 */
+    val windows: List<List<Int>> = emptyList(),
     val pages: List<EpisodePageDto> = emptyList(),
 ) {
     fun pageMap(): Map<String, OcrPageDto> = pages

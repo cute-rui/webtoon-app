@@ -101,6 +101,7 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
     private val _translate = MutableStateFlow(TranslateState())
     val translate: StateFlow<TranslateState> = _translate.asStateFlow()
     private var trJob: Job? = null
+    private var plan: List<List<Int>> = emptyList()
 
     private val _savingSettings = MutableStateFlow(false)
     val savingSettings: StateFlow<Boolean> = _savingSettings.asStateFlow()
@@ -188,10 +189,12 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun ensureTranslation(titleId: Long, no: Long) {
         if (trJob?.isActive == true) return
+        plan = emptyList()
         trJob = viewModelScope.launch {
             _translate.value = TranslateState(active = true, status = "loading")
             val first = runCatching { Repo.episodeTranslation(titleId, no) }.getOrNull()
             if (first != null) {
+                plan = first.windows
                 _translate.value = first.toState(active = first.status != "done")
                 if (first.status == "done") return@launch
             }
@@ -207,7 +210,10 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
                         _translate.value = _translate.value.copy(active = false, error = e.message ?: "读取译文失败")
                         return@launch
                     }
-                _translate.value = d.toState(active = d.status != "done")
+                _translate.value = d.toState(active = d.status != "done").copy(
+                    // 后端每轮只回「剩余未译」的窗，这里保留触发时抓的完整计划
+                    windows = plan.ifEmpty { d.windows },
+                )
                 if (d.status == "done") return@launch
             }
         }
@@ -263,8 +269,10 @@ data class TranslateState(
     val status: String = "idle",
     val total: Int = 0,
     val translated: Int = 0,
-    /** 一窗多少张（后端给），阅读页按它分组：整窗译完才撤遮罩 */
+    /** 一窗多少张（后端给） */
     val windowSize: Int = 20,
+    /** 窗口计划（页序号分组），从第一张未译图起每 20 张连续未译页一窗 */
+    val windows: List<List<Int>> = emptyList(),
     val pages: Map<String, OcrPageDto> = emptyMap(),
     val error: String? = null,
 )
@@ -275,5 +283,6 @@ private fun moe.rui.webtoon.data.EpisodeTranslationDto.toState(active: Boolean) 
     total = pagesTotal,
     translated = pagesTranslated,
     windowSize = windowSize,
+    windows = windows,
     pages = pageMap(),
 )
