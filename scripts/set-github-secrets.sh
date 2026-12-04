@@ -33,7 +33,9 @@ gh auth status >/dev/null 2>&1 || { echo "先跑 gh auth login" >&2; exit 1; }
 [ -n "$KEY_PASS" ] || KEY_PASS="$STORE_PASS"
 
 echo "==> KEYSTORE_BASE64 → $REPO"
-base64 -w0 "$KEYSTORE" | gh secret set KEYSTORE_BASE64 --repo "$REPO" --body -
+# 注意：不要写 --body -，gh 会把 "-" 当字面值存进去（base64 -d 会报 invalid input）；
+# 省略 --body 才是「从标准输入读」
+base64 -w0 "$KEYSTORE" | gh secret set KEYSTORE_BASE64 --repo "$REPO"
 echo "==> KEYSTORE_PASSWORD"
 gh secret set KEYSTORE_PASSWORD --repo "$REPO" --body "$STORE_PASS"
 echo "==> KEY_PASSWORD"
