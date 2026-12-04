@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,7 +68,7 @@ fun TitleScreen(
                 modifier = body,
                 contentPadding = PaddingValues(bottom = 16.dp),
             ) {
-                item { TitleHeader(data) }
+                item { TitleHeader(data, textTr) }
                 if (!data.accessible) {
                     item {
                         Text(
@@ -113,7 +114,7 @@ fun TitleScreen(
 }
 
 @Composable
-private fun TitleHeader(data: TitleDto) {
+private fun TitleHeader(data: TitleDto, textTr: Map<String, String>) {
     Column(modifier = Modifier.padding(16.dp)) {
         Row {
             Cover(

@@ -263,6 +263,8 @@ data class TranslateState(
     val status: String = "idle",
     val total: Int = 0,
     val translated: Int = 0,
+    /** 一窗多少张（后端给），阅读页按它分组：整窗译完才撤遮罩 */
+    val windowSize: Int = 20,
     val pages: Map<String, OcrPageDto> = emptyMap(),
     val error: String? = null,
 )
@@ -272,5 +274,6 @@ private fun moe.rui.webtoon.data.EpisodeTranslationDto.toState(active: Boolean) 
     status = status,
     total = pagesTotal,
     translated = pagesTranslated,
+    windowSize = windowSize,
     pages = pageMap(),
 )
