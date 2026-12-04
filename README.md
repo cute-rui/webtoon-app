@@ -159,8 +159,13 @@ git push origin v0.1.0
 
 | 仓库 Secrets | 效果 |
 | --- | --- |
-| `KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` | 用正式 keystore 签 release 包 |
-| 不配 | 退回 **debug 签名**（能 `adb install`，但不是商店/长期签名；升级覆盖安装会因签名不同失败） |
+| `KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` | 用正式 keystore 签 release 包（推荐） |
+| 不配 | 退回 **debug 签名**，但 CI 会用 `actions/cache` 把 `~/.android/debug.keystore` 缓存住，所有构建共用同一把 —— 否则新 runner 每次随机生成，装第二个版本就会报「更新包与原有签名不一致」 |
+
+> 换签名（或第一次引入固定签名）之后，**已经装在手机上的旧版本必须卸载一次**再装新的；
+> 之后再出的版本就能正常覆盖升级了。
+>
+> 想彻底换成自己的正式签名：按上表配 4 个 Secrets，并让 `KEYSTORE_BASE64` 保持不变（同一把 key 才能升级）。
 
 ```bash
 # 生成 keystore 并转成 base64 塞进 Secrets
