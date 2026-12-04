@@ -187,6 +187,7 @@ data class EpisodeTranslationDto(
     val status: String = "idle",
     val pagesTotal: Int = 0,
     val pagesTranslated: Int = 0,
+    val windowSize: Int = 20,
     val pages: List<EpisodePageDto> = emptyList(),
 ) {
     fun pageMap(): Map<String, OcrPageDto> = pages

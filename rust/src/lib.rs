@@ -105,6 +105,23 @@ fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
             let (base, _) = conn()?;
             Ok(to_value(&api::jobs(&base)?)?)
         }
+        "translate.texts" => {
+            let (base, _) = conn()?;
+            let texts: Vec<String> = args
+                .get("texts")
+                .and_then(|t| t.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if texts.is_empty() {
+                return Ok(json!({}));
+            }
+            let title_id = int_arg(args, "titleId");
+            Ok(to_value(&api::translate_texts(&base, &texts, title_id)?)?)
+        }
         "translate.episode.get" => {
             let (base, _) = conn()?;
             let id = int_arg(args, "titleId").ok_or_else(|| "缺 titleId".to_string())?;

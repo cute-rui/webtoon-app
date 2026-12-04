@@ -100,7 +100,7 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long) {
                     text = when {
                         tr.error != null -> "翻译出错：${tr.error}"
                         tr.status == "loading" -> "正在问后端要译文…"
-                        tr.active -> "后端翻译中 ${tr.translated}/${tr.total} 页"
+                        tr.active -> "后端翻译中 ${tr.translated}/${tr.total} 页 · 第 ${(tr.translated / tr.windowSize.coerceAtLeast(1)) + 1} 窗"
                         tr.total > 0 -> "已译 ${tr.translated}/${tr.total} 页"
                         else -> "点一下让后端翻译这一集"
                     },
@@ -134,9 +134,16 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long) {
                             contentScale = ContentScale.FillWidth,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        if (trOn && pageTr != null) {
+                        // 一窗 = 后端给的 windowSize（默认 20）张连续图；
+                        // 整窗都译完才撤遮罩，未完成的窗继续挂着（预翻译时不再"滚到哪译到哪"）
+                        val size = tr.windowSize.coerceAtLeast(1)
+                        val allDone = tr.status == "done"
+                        val winStart = (index / size) * size
+                        val winEnd = minOf(winStart + size, data.images.size)
+                        val winReady = (winStart until winEnd).all { tr.pages.containsKey(data.images[it]) }
+                        if (trOn && pageTr != null && (winReady || allDone)) {
                             OcrOverlay(page = pageTr)
-                        } else if (trOn && tr.active) {
+                        } else if (trOn && tr.active && !allDone && !winReady) {
                             Box(
                                 modifier = Modifier
                                     .matchParentSize()

@@ -109,6 +109,13 @@ object Repo {
     suspend fun glossary(titleId: Long): GlossaryDto =
         parse(callRaw("glossary", buildJsonObject { put("titleId", titleId) }))
 
+    /** 文本翻译（标题 / 简介 / 集标题）：后端带术语表翻，App 只拿结果 */
+    suspend fun translate(texts: List<String>, titleId: Long? = null): Map<String, String> =
+        parse(callRaw("translate.texts", buildJsonObject {
+            put("texts", kotlinx.serialization.json.JsonArray(texts.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+            if (titleId != null) put("titleId", titleId)
+        }))
+
     /** 这一集每页的译文（读后端缓存；没译过的页 translated=false） */
     suspend fun episodeTranslation(titleId: Long, no: Long): EpisodeTranslationDto =
         parse(callRaw("translate.episode.get", buildJsonObject {

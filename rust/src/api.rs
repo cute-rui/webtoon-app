@@ -173,6 +173,33 @@ pub fn episode_translation(
     serde_json::from_value(raw).map_err(|e| format!("译文解析失败：{e}"))
 }
 
+/// 文本翻译（标题/简介/集标题都走它，带 titleId 就能用上术语表）
+pub fn translate_texts(
+    base: &str,
+    texts: &[String],
+    title_id: Option<i64>,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    if texts.is_empty() {
+        return Ok(Default::default());
+    }
+    let mut body = serde_json::json!({ "texts": texts, "to": "zh-CN" });
+    if let Some(id) = title_id {
+        body["titleId"] = serde_json::json!(id);
+    }
+    let raw = post_json(base, "/api/translate", &body)?;
+    let mut out = std::collections::HashMap::new();
+    if let Some(items) = raw.get("items").and_then(|i| i.as_array()) {
+        for it in items {
+            let src = it.get("src").and_then(|v| v.as_str()).unwrap_or("");
+            let dst = it.get("dst").and_then(|v| v.as_str()).unwrap_or("");
+            if !src.is_empty() && !dst.trim().is_empty() {
+                out.insert(src.to_string(), dst.to_string());
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// 让后端开始翻译这一集（没开始才会真正干活；已在跑就直接返回进度）
 pub fn start_episode_translation(base: &str, title_id: i64, no: i64) -> Result<Value, String> {
     post_json(

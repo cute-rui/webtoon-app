@@ -73,6 +73,30 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
     private val _glossary = MutableStateFlow(UiState<GlossaryDto>())
     val glossary: StateFlow<UiState<GlossaryDto>> = _glossary.asStateFlow()
 
+    /** 文本翻译缓存（原文 → 中文），标题/简介/集标题都查它 */
+    private val _textTr = MutableStateFlow<Map<String, String>>(emptyMap())
+    val textTr: StateFlow<Map<String, String>> = _textTr.asStateFlow()
+    private val textPending = mutableSetOf<String>()
+
+    /**
+     * 把一批韩文交给后端翻译；已经译过的、正在译的都会跳过。
+     * 后端带 titleId 时会用上该作品的术语表，保证人名/称谓和图片译文一致。
+     */
+    fun ensureTexts(texts: List<String>, titleId: Long? = null) {
+        val todo = texts
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .filter { !_textTr.value.containsKey(it) && !textPending.contains(it) }
+        if (todo.isEmpty()) return
+        textPending.addAll(todo)
+        viewModelScope.launch {
+            runCatching { Repo.translate(todo.take(60), titleId) }
+                .onSuccess { got -> _textTr.update { it + got } }
+            textPending.removeAll(todo.toSet())
+        }
+    }
+
     /** 图内译注：后端算好的译文 + 进度（App 只负责触发和画） */
     private val _translate = MutableStateFlow(TranslateState())
     val translate: StateFlow<TranslateState> = _translate.asStateFlow()

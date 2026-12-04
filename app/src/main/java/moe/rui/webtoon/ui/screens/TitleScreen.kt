@@ -44,6 +44,18 @@ fun TitleScreen(
 ) {
     val state by vm.title.collectAsStateWithLifecycle()
     val data = state.data
+    val textTr by vm.textTr.collectAsStateWithLifecycle()
+
+    // 作品名 / 简介 / 集标题也交给后端翻译（带 titleId，用该作品的术语表）
+    LaunchedEffect(data) {
+        val d = data ?: return@LaunchedEffect
+        val texts = buildList {
+            add(d.titleName)
+            add(d.synopsis)
+            d.episodes.forEach { add(it.subtitle) }
+        }
+        vm.ensureTexts(texts, d.titleId)
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         val body = Modifier.weight(1f)
@@ -67,7 +79,7 @@ fun TitleScreen(
                     }
                 }
                 items(data.episodes, key = { it.no }) { ep ->
-                    EpisodeRow(ep) { onOpenPreview(data.titleId, ep.no) }
+                    EpisodeRow(ep, textTr[ep.subtitle.trim()].orEmpty()) { onOpenPreview(data.titleId, ep.no) }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 }
                 if (data.totalPages > 1) {
@@ -112,11 +124,21 @@ private fun TitleHeader(data: TitleDto) {
             )
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
+                val titleZh = textTr[data.titleName.trim()].orEmpty()
                 Text(
-                    text = data.titleName,
+                    text = titleZh.ifBlank { data.titleName },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
+                if (titleZh.isNotBlank() && titleZh != data.titleName) {
+                    Text(
+                        text = data.titleName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = data.author.ifBlank { "作者未知" },
@@ -141,7 +163,7 @@ private fun TitleHeader(data: TitleDto) {
         if (data.synopsis.isNotBlank()) {
             Spacer(Modifier.height(12.dp))
             Text(
-                text = data.synopsis,
+                text = textTr[data.synopsis.trim()] ?: data.synopsis,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 5,
                 overflow = TextOverflow.Ellipsis,
@@ -156,7 +178,7 @@ private fun TitleHeader(data: TitleDto) {
 }
 
 @Composable
-private fun EpisodeRow(ep: EpisodeDto, onClick: () -> Unit) {
+private fun EpisodeRow(ep: EpisodeDto, translatedSubtitle: String = "", onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -172,7 +194,7 @@ private fun EpisodeRow(ep: EpisodeDto, onClick: () -> Unit) {
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = ep.subtitle.ifBlank { "第 ${ep.no} 话" },
+                text = translatedSubtitle.ifBlank { ep.subtitle.ifBlank { "第 ${ep.no} 话" } },
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

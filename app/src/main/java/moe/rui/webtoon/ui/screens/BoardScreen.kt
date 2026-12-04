@@ -52,6 +52,12 @@ fun BoardScreen(vm: WebtoonViewModel, onOpenTitle: (Long) -> Unit) {
     val state by vm.board.collectAsStateWithLifecycle()
     val tab by vm.boardTab.collectAsStateWithLifecycle()
     val data = state.data
+    val textTr by vm.textTr.collectAsStateWithLifecycle()
+
+    // 标题也走后端翻译（和面板一致：中文主行 + 韩文副行）
+    LaunchedEffect(data?.items) {
+        data?.items?.takeIf { it.isNotEmpty() }?.let { vm.ensureTexts(it.map { c -> c.titleName }) }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -87,7 +93,11 @@ fun BoardScreen(vm: WebtoonViewModel, onOpenTitle: (Long) -> Unit) {
                 modifier = bodyModifier,
             ) {
                 items(data.items, key = { it.titleId }) { card ->
-                    TitleGridCard(card = card, onClick = { onOpenTitle(card.titleId) })
+                    TitleGridCard(
+                        card = card,
+                        translatedName = textTr[card.titleName.trim()].orEmpty(),
+                        onClick = { onOpenTitle(card.titleId) },
+                    )
                 }
             }
         }
@@ -120,7 +130,7 @@ fun BoardScreen(vm: WebtoonViewModel, onOpenTitle: (Long) -> Unit) {
 }
 
 @Composable
-fun TitleGridCard(card: CardDto, onClick: () -> Unit) {
+fun TitleGridCard(card: CardDto, translatedName: String = "", onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -133,12 +143,22 @@ fun TitleGridCard(card: CardDto, onClick: () -> Unit) {
                 .aspectRatio(0.7f),
         )
         Spacer(Modifier.height(6.dp))
+        val shownName = translatedName.ifBlank { card.titleName }
         Text(
-            text = card.titleName,
+            text = shownName,
             style = MaterialTheme.typography.labelLarge,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        if (translatedName.isNotBlank() && translatedName != card.titleName) {
+            Text(
+                text = card.titleName,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Text(
             text = listOf(card.author, card.genre).filter { it.isNotBlank() }.joinToString(" · "),
             style = MaterialTheme.typography.bodySmall,

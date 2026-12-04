@@ -861,6 +861,9 @@ pub struct EpisodeTranslationDto {
     pub pages_total: i64,
     #[serde(default)]
     pub pages_translated: i64,
+    /// 一窗多少张（后端给，默认 20）：前端按它把页面分组，整窗译完才撤遮罩
+    #[serde(default)]
+    pub window_size: i64,
     #[serde(default)]
     pub pages: Vec<EpisodePageDto>,
 }

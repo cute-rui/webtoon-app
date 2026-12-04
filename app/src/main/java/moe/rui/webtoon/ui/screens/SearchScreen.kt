@@ -17,6 +17,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,7 +34,11 @@ import moe.rui.webtoon.ui.components.LoadingPane
 @Composable
 fun SearchScreen(vm: WebtoonViewModel, onOpenTitle: (Long) -> Unit) {
     val state by vm.search.collectAsStateWithLifecycle()
+    val textTr by vm.textTr.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
+    LaunchedEffect(state.data?.items) {
+        state.data?.items?.takeIf { it.isNotEmpty() }?.let { vm.ensureTexts(it.map { c -> c.titleName }) }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -68,7 +73,11 @@ fun SearchScreen(vm: WebtoonViewModel, onOpenTitle: (Long) -> Unit) {
                 modifier = body,
             ) {
                 items(data.items, key = { it.titleId }) { card ->
-                    TitleGridCard(card = card, onClick = { onOpenTitle(card.titleId) })
+                    TitleGridCard(
+                        card = card,
+                        translatedName = textTr[card.titleName.trim()].orEmpty(),
+                        onClick = { onOpenTitle(card.titleId) },
+                    )
                 }
             }
         }
