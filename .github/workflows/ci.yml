@@ -134,33 +134,6 @@ jobs:
             echo "没配 KEYSTORE_BASE64，release 包用 debug 签名（能装，不是商店签名）"
           fi
 
-      # 关键：Gradle 的 debug 签名用的是 $HOME/.android/debug.keystore，
-      # 新 runner 上每次都会重新生成一把随机 key —— 两个版本签名不同，覆盖安装就会
-      # 报「更新包与原有签名不一致」。这里把 keystore 缓存住，让所有构建共用同一把。
-      - name: 恢复固定的 debug 签名证书
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-v1
-
-      - name: 没有就生成一把（固定 alias/口令，与 Android SDK 默认一致）
-        run: |
-          mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -v \
-              -keystore "$HOME/.android/debug.keystore" \
-              -storepass android -keypass android \
-              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          else
-            echo "已恢复缓存的 debug.keystore"
-          fi
-
-      - name: 打印签名指纹（对不上更新时先看这个）
-        run: |
-          keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android \
-            | grep -E "SHA1|SHA-256" | head -2
-
       - name: 构建 APK + 跑 JVM 单测
         env:
           VERSION_NAME: ${{ steps.ver.outputs.name }}
@@ -174,6 +147,13 @@ jobs:
           fi
           echo "gradle $TASKS"
           gradle --no-daemon --stacktrace --console=plain $TASKS 2>&1 | tee gradle-build.log
+
+      - name: 打印 APK 的签名指纹（对比升级是否同证书）
+        run: |
+          APK=$(ls app/build/outputs/apk/*/*.apk | head -1)
+          AS=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | tail -1)
+          if [ -n "$AS" ]; then "$AS" verify --print-certs "$APK" | grep "SHA-256 digest" | head -1; fi
+          echo "keystore: $( [ -f app/release/webtoon-signing.jks ] && echo repo-fixed || echo debug-fallback )"
 
       - name: 收集产物（APK + sha256）
         run: |

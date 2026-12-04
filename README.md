@@ -160,12 +160,15 @@ git push origin v0.1.0
 | 仓库 Secrets | 效果 |
 | --- | --- |
 | `KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` | 用正式 keystore 签 release 包（推荐） |
-| 不配 | 退回 **debug 签名**，但 CI 会用 `actions/cache` 把 `~/.android/debug.keystore` 缓存住，所有构建共用同一把 —— 否则新 runner 每次随机生成，装第二个版本就会报「更新包与原有签名不一致」 |
+| 不配 | 用仓库里固定的 `app/release/webtoon-signing.jks`（alias `webtoon`，口令 `webtoon-sign`），所有构建共用同一把证书 |
 
-> 换签名（或第一次引入固定签名）之后，**已经装在手机上的旧版本必须卸载一次**再装新的；
-> 之后再出的版本就能正常覆盖升级了。
+优先级：`KEYSTORE_BASE64`（正式签名） > 仓库里的 `webtoon-signing.jks`（固定签名） > Android 默认 debug 签名（每次 runner 随机，仅能安装）。
+
+> **升级须知**：`v0.1.0 ~ v0.1.4` 是各跑各的随机签名，互相覆盖安装会报「更新包与原有签名不一致」。
+> 从 **v0.1.5** 起固定用仓库里那把证书，之后版本都能正常覆盖升级；第一次装 v0.1.5 时请先卸载旧版本。
 >
-> 想彻底换成自己的正式签名：按上表配 4 个 Secrets，并让 `KEYSTORE_BASE64` 保持不变（同一把 key 才能升级）。
+> 仓库里的 keystore 是公开的（这个仓库是公开的），只适合自己侧载用；要发行就换成自己的正式签名：
+> 按上表配 4 个 Secrets，注意 `KEYSTORE_BASE64` 一旦定了就别再换（换了就又要卸载重装）。
 
 ```bash
 # 生成 keystore 并转成 base64 塞进 Secrets

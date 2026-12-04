@@ -9,8 +9,25 @@ plugins {
 // 本地不设环境变量就用默认值。
 val ciVersionName: String? = System.getenv("VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
 val ciVersionCode: Int? = System.getenv("VERSION_CODE")?.trim()?.toIntOrNull()
-// 仓库 secrets 里配了 KEYSTORE_BASE64 就出正式签名包，否则退到 debug 签名（保证产物能装）
+// 签名优先级：
+//   1. 仓库 secrets 的 KEYSTORE_BASE64（自己正式签名，CI 会写成文件并给 KEYSTORE_FILE）
+//   2. 仓库里的 app/release/webtoon-signing.jks —— 固定签名，保证每个版本能互相覆盖升级
+//   3. 都没有才退到 Android 默认 debug 签名（每次 runner 随机生成，只能装不能升级）
 val keystoreFile: String? = System.getenv("KEYSTORE_FILE")?.trim()?.takeIf { it.isNotEmpty() }
+val repoKeystore = project.file("release/webtoon-signing.jks")
+
+data class SigningSpec(val path: String, val storePass: String, val alias: String, val keyPass: String)
+
+val signingSpec: SigningSpec? = when {
+    keystoreFile != null -> SigningSpec(
+        keystoreFile,
+        System.getenv("KEYSTORE_PASSWORD") ?: "",
+        System.getenv("KEY_ALIAS") ?: "",
+        System.getenv("KEY_PASSWORD") ?: "",
+    )
+    repoKeystore.exists() -> SigningSpec(repoKeystore.absolutePath, "webtoon-sign", "webtoon", "webtoon-sign")
+    else -> null
+}
 
 android {
     namespace = "moe.rui.webtoon"
@@ -33,11 +50,11 @@ android {
 
     signingConfigs {
         create("release") {
-            if (keystoreFile != null) {
-                storeFile = file(keystoreFile)
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASSWORD")
+            signingSpec?.let {
+                storeFile = file(it.path)
+                storePassword = it.storePass
+                keyAlias = it.alias
+                keyPassword = it.keyPass
             }
         }
     }
@@ -45,10 +62,10 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = if (keystoreFile != null) {
+            signingConfig = if (signingSpec != null) {
                 signingConfigs.getByName("release")
             } else {
-                // 没配 keystore：用 debug 签名，至少 adb install 能装
+                // 连仓库里的固定 keystore 都没有：只能退 debug 签名（仅能安装，不能升级）
                 signingConfigs.getByName("debug")
             }
             proguardFiles(
