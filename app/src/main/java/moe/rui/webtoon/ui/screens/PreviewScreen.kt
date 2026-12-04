@@ -215,17 +215,26 @@ private fun OcrOverlay(page: moe.rui.webtoon.data.OcrPageDto) {
         page.blocks.forEach { b ->
             val cn = b.cn?.takeIf { it.isNotBlank() } ?: return@forEach
             if (b.w <= 0 || b.h <= 0) return@forEach
-            val fs = (b.h * scale * 0.42f).coerceIn(9f, 20f)
+            // 中文通常比韩文长：字号随长度收一点，并且允许换行、框随文字长高
+            var fs = (b.h * scale * 0.42f).coerceIn(9f, 20f)
+            fs *= when {
+                cn.length > 40 -> 0.72f
+                cn.length > 24 -> 0.82f
+                cn.length > 12 -> 0.92f
+                else -> 1f
+            }
+            fs = fs.coerceAtLeast(8f)
             Text(
                 text = cn,
                 fontSize = fs.sp,
-                lineHeight = (fs * 1.15f).sp,
+                lineHeight = (fs * 1.2f).sp,
                 color = androidx.compose.ui.graphics.Color(0xFF0B0F14),
+                softWrap = true,
                 modifier = Modifier
                     .offset(x = (b.x * scale).dp, y = (b.y * scale).dp)
-                    .widthIn(max = (b.w * scale * 1.8f).dp)
+                    .widthIn(min = (b.w * scale).dp, max = (b.w * scale * 1.9f).dp)
                     .background(androidx.compose.ui.graphics.Color(0xF2FFFFFF), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 3.dp, vertical = 1.dp),
+                    .padding(horizontal = 3.dp, vertical = 2.dp),
             )
         }
     }
