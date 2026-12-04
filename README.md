@@ -159,7 +159,7 @@ git push origin v0.1.0
 
 | 仓库 Secrets | 效果 |
 | --- | --- |
-| `KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` | 用正式 keystore 签 release 包（推荐） |
+| `KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` | 用正式 keystore 签 release 包（推荐）。生成好的那把在 `/root/keys/webtoon-release.jks`（alias `webtoon`，口令见 `/root/keys/credentials.txt`），写入方法：`./scripts/set-github-secrets.sh --keystore … --store-pass …`（需 `gh auth login`） |
 | 不配 | 用仓库里固定的 `app/release/webtoon-signing.jks`（alias `webtoon`，口令 `webtoon-sign`），所有构建共用同一把证书 |
 
 优先级：`KEYSTORE_BASE64`（正式签名） > 仓库里的 `webtoon-signing.jks`（固定签名） > Android 默认 debug 签名（每次 runner 随机，仅能安装）。
