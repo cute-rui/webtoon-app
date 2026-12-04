@@ -163,12 +163,12 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
                         val allDone = tr.status == "done"
                         val plan = tr.windows
                         val win = plan.firstOrNull { it.contains(index) }
-                        fun translatedAt(i: Int): Boolean =
-                            if (localDir != null) tr.pageList.getOrNull(i)?.translated == true
-                            else tr.pages.containsKey(data.images.getOrNull(i))
+                        // 「处理过」= 有缓存（空页也算）；translated 只表示有中文
+                        fun processedAt(i: Int): Boolean =
+                            tr.processedList.getOrNull(i) ?: tr.pages.containsKey(data.images.getOrNull(i))
                         val winReady = when {
                             allDone -> true
-                            win != null -> win.all { translatedAt(it) }
+                            win != null -> win.all { processedAt(it) }
                             else -> pageReady
                         }
                         if (trOn && pageTr != null && winReady) {

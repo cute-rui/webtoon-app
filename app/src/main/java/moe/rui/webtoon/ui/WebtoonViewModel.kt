@@ -289,6 +289,8 @@ data class TranslateState(
     val windows: List<List<Int>> = emptyList(),
     /** 按页序号排列的原始译文条目（本地阅读时用它对齐图片） */
     val pageList: List<moe.rui.webtoon.data.EpisodePageDto> = emptyList(),
+    /** 按页序号的「已处理」标记（有缓存即 true，空页也算） */
+    val processedList: List<Boolean> = emptyList(),
     val pages: Map<String, OcrPageDto> = emptyMap(),
     val error: String? = null,
 )
@@ -301,5 +303,6 @@ private fun moe.rui.webtoon.data.EpisodeTranslationDto.toState(active: Boolean) 
     windowSize = windowSize,
     windows = windows,
     pageList = pages,
+    processedList = pages.map { it.processed || it.translated },
     pages = pageMap(),
 )

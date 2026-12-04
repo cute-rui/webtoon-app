@@ -174,7 +174,10 @@ data class OcrPageDto(
 @Serializable
 data class EpisodePageDto(
     val url: String = "",
+    /// 有中文
     val translated: Boolean = false,
+    /// 已经处理过（有缓存；空页也算），用来判断整集是否没活可干
+    val processed: Boolean = false,
     val page: OcrPageDto? = null,
 )
 
@@ -187,6 +190,7 @@ data class EpisodeTranslationDto(
     val status: String = "idle",
     val pagesTotal: Int = 0,
     val pagesTranslated: Int = 0,
+    val pagesProcessed: Int = 0,
     val windowSize: Int = 20,
     /** 后端给的窗口计划：每窗是「页序号」列表，第一窗从第一张未译图起 20 张 */
     val windows: List<List<Int>> = emptyList(),
