@@ -113,6 +113,9 @@ data class LibraryItemDto(
     val updatedAt: String = "",
     val finished: Boolean = false,
     val storage: String = "local",
+    /** 已知原图页数 / 已译页数（后端读缓存算的，不联网） */
+    val pages: Long = 0,
+    val translated: Long = 0,
 )
 
 @Serializable
@@ -234,6 +237,9 @@ data class LibraryEpisodeDto(
     val name: String = "",
     val no: Long = 0,
     val images: Int = 0,
+    /** 这一集已知原图页数 / 已译页数 */
+    val pages: Long = 0,
+    val translated: Long = 0,
 )
 
 @Serializable

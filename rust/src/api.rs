@@ -233,7 +233,15 @@ pub fn library_episodes(base: &str, dir: &str) -> Result<LibraryEpisodesDto, Str
             .next()
             .and_then(|s| s.trim_start_matches('0').parse::<i64>().ok())
             .unwrap_or(0);
-        episodes.push(LibraryEpisodeDto { name, no, images });
+        let pages = it.get("pages").and_then(|v| v.as_i64()).unwrap_or(0);
+        let translated = it.get("translated").and_then(|v| v.as_i64()).unwrap_or(0);
+        episodes.push(LibraryEpisodeDto {
+            name,
+            no,
+            images,
+            pages,
+            translated,
+        });
     }
     Ok(LibraryEpisodesDto {
         dir: dir.to_string(),

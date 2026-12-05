@@ -175,6 +175,8 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
                                 winNo > 0 && winNo == tr.windowIndex && tr.phase == "review" -> append("校准译文…")
                                 winNo > 0 && winNo == tr.windowIndex && tr.phase == "ocr" ->
                                     append("识图 ").append(tr.windowPagesDone).append("/").append(tr.windowPagesTotal)
+                                tr.phase == "retry" ->
+                                    append("补漏 ").append(tr.windowPagesDone).append("/").append(tr.windowPagesTotal)
                                 else -> append("等待识图…")
                             }
                         }

@@ -112,6 +112,10 @@ pub struct LibItemDto {
     pub updated_at: String,
     pub finished: bool,
     pub storage: String,
+    /// 已知原图页数（后端读 cache/urls 算出，不联网）
+    pub pages: i64,
+    /// 其中已译的页数（同一页在 cache/ocr 里有缓存就算）
+    pub translated: i64,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -280,6 +284,8 @@ struct LibRaw {
     updated_at: String,
     finished: bool,
     storage: String,
+    pages: u64,
+    translated: u64,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -525,6 +531,8 @@ pub fn library_from_raw(raw: &Value, base: &str, proxy: bool) -> Result<LibraryD
             } else {
                 it.storage.clone()
             },
+            pages: it.pages as i64,
+            translated: it.translated as i64,
         })
         .collect();
     Ok(LibraryDto {
@@ -891,6 +899,11 @@ pub struct LibraryEpisodeDto {
     pub no: i64,
     #[serde(default)]
     pub images: i64,
+    /// 这一集已知原图页数 / 已译页数（后端读缓存，不联网）
+    #[serde(default)]
+    pub pages: i64,
+    #[serde(default)]
+    pub translated: i64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

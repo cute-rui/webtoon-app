@@ -69,6 +69,13 @@ fun LibraryEpisodesScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
+                        if (ep.pages > 0) {
+                            Tag(
+                                text = "译 ${ep.translated}/${ep.pages}",
+                                tint = if (ep.translated >= ep.pages) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.secondary,
+                            )
+                        }
                         Tag("${ep.images} 张")
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))

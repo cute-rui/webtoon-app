@@ -95,6 +95,16 @@ private fun LibraryRow(item: LibraryItemDto, onClick: () -> Unit = {}) {
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Tag(item.bytesHuman)
+                // 翻译覆盖：后端读 cache/urls 与 cache/ocr 算出来，点进来之前就知道还差多少
+                if (item.pages > 0) {
+                    val full = item.translated >= item.pages
+                    Tag(
+                        text = if (full) "${item.pages} 页全译" else "译 ${item.translated}/${item.pages}",
+                        tint = if (full) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                    )
+                } else {
+                    Tag("未取原图列表", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (item.storage != "local") Tag(item.storage, tint = MaterialTheme.colorScheme.secondary)
                 if (item.finished) Tag("完结", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }

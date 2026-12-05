@@ -80,7 +80,8 @@ Kotlin 侧 `Repo.parse<T>()` 统一拆包，`!ok` 时抛 `RepoException(message)
 | `search` | `{q, page}` | `{keyword,page,total,totalPages,items[]}` |
 | `title` | `{titleId, page}` | 作品元信息 + 单集分页 |
 | `episode` | `{titleId, no}` | `{access, accessText, subtitle, images[]}` |
-| `library` | `{}` | `{totalBytes,totalHuman,storage,items[]}` |
+| `library` | `{}` | `{totalBytes,totalHuman,storage,items[]}`（每项多带 `pages` / `translated`：这部作品已知页数与已译页数，后端读缓存算，不联网） |
+| `library.episodes` | `{dir}` | `{dir,storage,episodes[]}`（每集多带 `no` / `pages` / `translated`：这一集的翻译覆盖） |
 | `jobs` | `{}` | `JobDto[]` |
 | `glossary` | `{titleId}` | `{titleId,count,rev,terms[]}` |
 | `update.check` | `{current, repo?, base?}` | `UpdateInfoDto`（GitHub 最新 release 对比当前版本） |
