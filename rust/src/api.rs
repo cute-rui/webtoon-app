@@ -256,7 +256,7 @@ pub fn version_newer(latest: &str, current: &str) -> bool {
     fn parse(v: &str) -> Vec<u64> {
         v.trim()
             .trim_start_matches('v')
-            .split(|c: char| c == '.' || c == '-' || c == '+')
+            .split(['.', '-', '+'])
             .map(|p| p.parse::<u64>().unwrap_or(0))
             .collect()
     }
