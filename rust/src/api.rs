@@ -364,16 +364,52 @@ pub fn update_info_from_raw(raw: &Value, current: &str) -> UpdateInfoDto {
     }
 }
 
-/// 把 APK 下到本地路径（GitHub release 会 302 到 objects.githubusercontent.com，ureq 自动跟）
+/// 下载专用 Agent：APK 十几 MB，弱网下一个 chunk 慢过 25 秒很常见，
+/// 读超时放宽到 120 秒；连不上的情况靠下面的重试兜住。
+static DL_AGENT: Lazy<Agent> = Lazy::new(|| {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(120))
+        .redirects(8)
+        .user_agent(concat!(
+            "webtoon-app/",
+            env!("CARGO_PKG_VERSION"),
+            " (android; rust-core)"
+        ))
+        .build()
+});
+
+/// 把 APK 下到本地路径（GitHub release 会 302 到 objects.githubusercontent.com，ureq 自动跟）。
+///
+/// 先写 `<path>.part`，完整下完再改名：中途断流不会留下一个半截包。
+/// 失败自动重试 3 次（每次重头下，不做断点续传 —— 文件不大，简单更可靠）。
 pub fn download_to(url: &str, path: &str) -> Result<i64, String> {
-    let resp = AGENT
-        .get(url)
-        .call()
-        .map_err(|e| format!("下载失败：{e}"))?;
-    let mut f = std::fs::File::create(path).map_err(|e| format!("写文件失败：{e}"))?;
+    let part = format!("{path}.part");
+    let mut last = String::new();
+    for attempt in 1..=3u32 {
+        match download_once(url, &part) {
+            Ok(n) if n > 0 => {
+                std::fs::rename(&part, path).map_err(|e| format!("保存安装包失败：{e}"))?;
+                return Ok(n);
+            }
+            Ok(_) => last = "下载到 0 字节（网络被中途切断）".to_string(),
+            Err(e) => last = e,
+        }
+        let _ = std::fs::remove_file(&part);
+        if attempt < 3 {
+            std::thread::sleep(Duration::from_millis(700 * attempt as u64));
+        }
+    }
+    Err(format!("下载失败（已重试 3 次）：{last}"))
+}
+
+fn download_once(url: &str, part: &str) -> Result<i64, String> {
+    let resp = DL_AGENT.get(url).call().map_err(|e| format!("{e}"))?;
+    let mut f = std::fs::File::create(part).map_err(|e| format!("写文件失败：{e}"))?;
     let mut reader = resp.into_reader();
-    let n = std::io::copy(&mut reader, &mut f).map_err(|e| format!("下载中断：{e}"))?;
-    Ok(n as i64)
+    std::io::copy(&mut reader, &mut f)
+        .map(|n| n as i64)
+        .map_err(|e| format!("下载中断：{e}"))
 }
 
 #[cfg(test)]

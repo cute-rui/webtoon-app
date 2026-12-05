@@ -196,6 +196,9 @@ App 启动时静默查一次 GitHub 的 `releases/latest`（Rust 侧 `update.che
 清单与权限：`REQUEST_INSTALL_PACKAGES` + `FILE_PROVIDER_PATHS`（`res/xml/file_paths.xml` 只放开 `update/`）。
 首次安装系统会要一次「允许安装未知应用」；没允许时设置页会直接跳到那个开关页。
 
+
+下载走 `update.download`：先写 `<path>.part` 再改名，断流不会留下半截包；失败自动重试 3 次，
+读超时按大文件放宽到 120 秒（普通接口是 25 秒）。
 只有**同一个签名**的包才能覆盖安装，所以自更新依赖仓库 Secrets 里那把固定 keystore（见上一节）。
 
 ## 6. 已知边界
