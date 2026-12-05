@@ -84,6 +84,9 @@ Kotlin 侧 `Repo.parse<T>()` 统一拆包，`!ok` 时抛 `RepoException(message)
 | `jobs` | `{}` | `JobDto[]` |
 | `glossary` | `{titleId}` | `{titleId,count,rev,terms[]}` |
 | `update.check` | `{current, repo?, base?}` | `UpdateInfoDto`（GitHub 最新 release 对比当前版本） |
+| `corpus.titles` | `{}` | `{root, items[]}`（哪些作品已有落盘语料：集/页/已译/句对/术语/审校） |
+| `corpus.get` | `{titleId, no?, q?, limit?}` | `CorpusDto`（terms / recent / sentences / reviews / totals / matched） |
+| `corpus.md` | `{titleId, limit?}` | `{markdown}`（整份语料库文档原文） |
 | `update.download` | `{url, path}` | `{path, bytes}` |
 
 `tab` 取值：`ranking / weekday / new / finished / genre / brand / daily`（Rust 侧校验，未知值直接报错，不发请求）。

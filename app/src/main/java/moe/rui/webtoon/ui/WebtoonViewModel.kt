@@ -19,6 +19,7 @@ import androidx.core.content.FileProvider
 import moe.rui.webtoon.BuildConfig
 import moe.rui.webtoon.core.Repo
 import moe.rui.webtoon.data.BoardDto
+import moe.rui.webtoon.data.CorpusDto
 import moe.rui.webtoon.data.GlossaryDto
 import moe.rui.webtoon.data.HealthDto
 import moe.rui.webtoon.data.LibraryDto
@@ -88,6 +89,16 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _glossary = MutableStateFlow(UiState<GlossaryDto>())
     val glossary: StateFlow<UiState<GlossaryDto>> = _glossary.asStateFlow()
+
+    /** 翻译语料库：当前这部（术语 / 句对 / 审校） */
+    private val _corpus = MutableStateFlow(UiState<CorpusDto>())
+    val corpus: StateFlow<UiState<CorpusDto>> = _corpus.asStateFlow()
+
+    /** 语料库文档（Markdown 原文），进「文档」页才拉 */
+    private val _corpusDoc = MutableStateFlow<String?>(null)
+    val corpusDoc: StateFlow<String?> = _corpusDoc.asStateFlow()
+
+    private var corpusTitleId: Long = 0L
 
     /** 文本翻译缓存（原文 → 中文），标题/简介/集标题都查它 */
     private val _textTr = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -262,6 +273,34 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------------------------------------------------------- 术语表
 
     fun openGlossary(titleId: Long) = load(_glossary) { Repo.glossary(titleId) }
+
+    // ---------------------------------------------------------------- 翻译语料库
+
+    /** 打开某部作品的语料库（默认全部集、不筛关键词） */
+    fun openCorpus(titleId: Long) {
+        corpusTitleId = titleId
+        _corpusDoc.value = null
+        load(_corpus) { Repo.corpus(titleId) }
+    }
+
+    /** 换集号 / 关键词重查（关键词为空 = 不筛） */
+    fun filterCorpus(no: Long, keyword: String) {
+        val id = corpusTitleId.takeIf { it > 0 } ?: (_corpus.value.data?.titleId ?: 0L)
+        if (id <= 0) return
+        corpusTitleId = id
+        load(_corpus) { Repo.corpus(id, no, keyword.trim().ifBlank { null }) }
+    }
+
+    /** 取整份 Markdown 文档（「文档」页首次进入时调一次） */
+    fun loadCorpusDoc() {
+        val id = corpusTitleId.takeIf { it > 0 } ?: (_corpus.value.data?.titleId ?: 0L)
+        if (id <= 0 || _corpusDoc.value != null) return
+        viewModelScope.launch {
+            runCatching { Repo.corpusDoc(id) }
+                .onSuccess { _corpusDoc.value = it.markdown }
+                .onFailure { _corpusDoc.value = "生成失败：" + (it.message ?: "未知错误") }
+        }
+    }
 
     // ---------------------------------------------------------------- 设置
 

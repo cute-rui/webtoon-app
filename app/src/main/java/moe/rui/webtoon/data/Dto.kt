@@ -271,3 +271,112 @@ data class DownloadResultDto(
     val path: String = "",
     val bytes: Long = 0,
 )
+
+// ---------------------------------------------------------------- 翻译语料库
+
+@Serializable
+data class CorpusTermDto(
+    val ko: String = "",
+    val zh: String = "",
+    val note: String = "",
+    val pin: Boolean = false,
+)
+
+@Serializable
+data class CorpusSentenceDto(
+    val ko: String = "",
+    val zh: String = "",
+    val no: Long = 0,
+    val page: Int = 0,
+    /** review | vision | ocr */
+    val source: String = "",
+    val changed: Boolean = false,
+)
+
+@Serializable
+data class CorpusEpisodeDto(
+    val no: Long = 0,
+    val subtitle: String = "",
+    val pages: Int = 0,
+    val translatedPages: Int = 0,
+    val sentences: Int = 0,
+)
+
+@Serializable
+data class CorpusIssueDto(
+    val ko: String = "",
+    val old: String = "",
+    val new: String = "",
+    val why: String = "",
+)
+
+@Serializable
+data class CorpusReviewDto(
+    val no: Long = 0,
+    val page: Int = 0,
+    val ok: Boolean = false,
+    val changed: Int = 0,
+    val notes: String = "",
+    val issues: List<CorpusIssueDto> = emptyList(),
+    /** 写回术语表的条目：[[韩文, 中文], ...] */
+    val applied: List<List<String>> = emptyList(),
+    val rounds: Int = 0,
+    val tools: Int = 0,
+    val ms: Long = 0,
+    val model: String = "",
+)
+
+@Serializable
+data class CorpusTotalsDto(
+    val episodes: Int = 0,
+    val pages: Int = 0,
+    val translatedPages: Int = 0,
+    val sentences: Int = 0,
+    val pairs: Int = 0,
+    val terms: Int = 0,
+    val reviews: Int = 0,
+)
+
+/** 一部的语料：术语 + 句对 + 审校（文档单独取） */
+@Serializable
+data class CorpusDto(
+    val titleId: Long = 0,
+    val titleName: String = "",
+    val dir: String = "",
+    val updated: String = "",
+    val rev: String = "",
+    val terms: List<CorpusTermDto> = emptyList(),
+    /** 最近译法：[[韩文, 中文], ...] */
+    val recent: List<List<String>> = emptyList(),
+    val sentences: List<CorpusSentenceDto> = emptyList(),
+    val episodes: List<CorpusEpisodeDto> = emptyList(),
+    val reviews: List<CorpusReviewDto> = emptyList(),
+    val totals: CorpusTotalsDto = CorpusTotalsDto(),
+    /** 筛过之后的命中总数（可能大于 sentences.size） */
+    val matched: Int = 0,
+    val markdown: String = "",
+)
+
+@Serializable
+data class CorpusTitleDto(
+    val titleId: Long = 0,
+    val name: String = "",
+    val sentences: Int = 0,
+    val terms: Int = 0,
+    val reviews: Int = 0,
+    val pages: Int = 0,
+    val translatedPages: Int = 0,
+    val updated: String = "",
+)
+
+@Serializable
+data class CorpusTitlesDto(
+    val root: String = "",
+    val items: List<CorpusTitleDto> = emptyList(),
+)
+
+/** 整份语料库文档（Markdown 原文） */
+@Serializable
+data class CorpusDocDto(
+    val markdown: String = "",
+)

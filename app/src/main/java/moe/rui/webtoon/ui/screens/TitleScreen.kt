@@ -41,6 +41,7 @@ import moe.rui.webtoon.ui.components.Tag
 @Composable
 fun TitleScreen(
     vm: WebtoonViewModel,
+    onOpenCorpus: (Long) -> Unit = {},
     onOpenPreview: (Long, Long) -> Unit,
 ) {
     val state by vm.title.collectAsStateWithLifecycle()
@@ -69,6 +70,22 @@ fun TitleScreen(
                 contentPadding = PaddingValues(bottom = 16.dp),
             ) {
                 item { TitleHeader(data, textTr) }
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(onClick = { onOpenCorpus(data.titleId) }) { Text("翻译语料库") }
+                        Text(
+                            text = "术语 / 句对 / 审校，可看整份 Markdown",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 if (!data.accessible) {
                     item {
                         Text(

@@ -11,6 +11,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import moe.rui.webtoon.data.BoardDto
+import moe.rui.webtoon.data.CorpusDocDto
+import moe.rui.webtoon.data.CorpusDto
+import moe.rui.webtoon.data.CorpusTitlesDto
 import moe.rui.webtoon.data.EpisodeTranslationDto
 import moe.rui.webtoon.data.LibraryEpisodesDto
 import moe.rui.webtoon.data.LocalEpisodeDto
@@ -143,6 +146,25 @@ object Repo {
             put("titleId", titleId)
             put("no", no)
         }))
+
+    // ---------------------------------------------------------------- 翻译语料库
+
+    /** 哪些作品已经 persist 了语料 */
+    suspend fun corpusTitles(): CorpusTitlesDto =
+        parse(callRaw("corpus.titles"))
+
+    /** 一部的语料：术语 / 句对 / 审校（可筛集号与关键词） */
+    suspend fun corpus(titleId: Long, no: Long? = null, q: String? = null, limit: Int = 0): CorpusDto =
+        parse(callRaw("corpus.get", buildJsonObject {
+            put("titleId", titleId)
+            if (no != null && no > 0) put("no", no)
+            if (!q.isNullOrBlank()) put("q", q)
+            if (limit > 0) put("limit", limit)
+        }))
+
+    /** 整份语料库文档（Markdown 原文） */
+    suspend fun corpusDoc(titleId: Long): CorpusDocDto =
+        parse(callRaw("corpus.md", buildJsonObject { put("titleId", titleId) }))
 
     /** 自更新：查 GitHub 最新 release，和传入的当前版本比 */
     suspend fun checkUpdate(current: String): UpdateInfoDto =

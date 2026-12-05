@@ -412,9 +412,114 @@ fn download_once(url: &str, part: &str) -> Result<i64, String> {
         .map_err(|e| format!("下载中断：{e}"))
 }
 
+/// 纯文本 GET：语料库的 markdown 文档不是 JSON
+fn get_text(base: &str, path: &str, query: &[(&str, String)]) -> Result<String, String> {
+    let url = build_url(base, path, query);
+    match AGENT.get(&url).call() {
+        Ok(resp) => resp
+            .into_string()
+            .map_err(|e| format!("读响应失败（{path}）：{e}")),
+        Err(ureq::Error::Status(code, resp)) => {
+            let body = resp.into_string().unwrap_or_default();
+            Err(format!(
+                "后端 HTTP {code}（{path}）：{}",
+                truncate(body.trim(), 160)
+            ))
+        }
+        Err(ureq::Error::Transport(t)) => Err(format!(
+            "连不上后端：{t}。检查设置里的地址（现在填的是 {base}），以及手机和它是否同一网络"
+        )),
+    }
+}
+
+// ---------------------------------------------------------------- 翻译语料库
+
+/// 哪些作品已经 persist 了语料（不传 titleId 也能先列一份）
+pub fn corpus_titles(base: &str) -> Result<CorpusTitlesDto, String> {
+    let raw = get_json(base, "/api/corpus/titles", &[])?;
+    serde_json::from_value(raw).map_err(|e| format!("语料库列表解析失败：{e}"))
+}
+
+/// 一部的语料：术语 / 句对 / 审校。文档另取（请求里固定带 md=0），省流量
+pub fn corpus(
+    base: &str,
+    title_id: i64,
+    no: Option<i64>,
+    q: Option<&str>,
+    limit: Option<i64>,
+) -> Result<CorpusDto, String> {
+    let mut query: Vec<(&str, String)> = vec![("titleId", title_id.to_string())];
+    if let Some(no) = no.filter(|n| *n > 0) {
+        query.push(("no", no.to_string()));
+    }
+    if let Some(kw) = q.map(str::trim).filter(|s| !s.is_empty()) {
+        query.push(("q", kw.to_string()));
+    }
+    let lim = limit.unwrap_or(0);
+    let lim = if lim <= 0 { 4000 } else { lim.min(20_000) };
+    query.push(("limit", lim.to_string()));
+    query.push(("md", "0".to_string()));
+    let raw = get_json(base, "/api/corpus", &query)?;
+    serde_json::from_value(raw).map_err(|e| format!("语料库解析失败：{e}"))
+}
+
+/// 整份语料库文档（Markdown 原文，App 的「文档」页直接显示/复制）
+pub fn corpus_md(base: &str, title_id: i64, limit: Option<i64>) -> Result<CorpusDocDto, String> {
+    let lim = limit.unwrap_or(0);
+    let lim = if lim <= 0 { 100_000 } else { lim.min(500_000) };
+    let text = get_text(
+        base,
+        "/api/corpus/md",
+        &[
+            ("titleId", title_id.to_string()),
+            ("limit", lim.to_string()),
+        ],
+    )?;
+    Ok(CorpusDocDto { markdown: text })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 语料库接口的字段契约：后端加字段不该影响解析，必需字段要能落到 DTO 上
+    #[test]
+    fn parses_corpus_payload() {
+        let raw = serde_json::json!({
+            "titleId": 857023,
+            "titleName": "857023_x",
+            "dir": "output/857023_x",
+            "updated": "2026-12-05T10:00:00+08:00",
+            "rev": "abc123",
+            "terms": [{"ko": "진들", "zh": "真德", "note": "人名", "pin": true, "aliases": []}],
+            "recent": [["태초에", "太初之时"]],
+            "sentences": [{"ko": "태초에", "zh": "太初之时", "no": 1, "page": 2, "source": "review", "changed": true}],
+            "episodes": [{"no": 1, "subtitle": "", "pages": 11, "translatedPages": 11, "sentences": 36}],
+            "reviews": [{
+                "no": 1, "page": 3, "ok": true, "changed": 1, "notes": "改了一处称谓",
+                "issues": [], "applied": [["진들", "真德"]],
+                "rounds": 2, "tools": 1, "ms": 12832, "model": "auto/x"
+            }],
+            "totals": {"episodes": 1, "pages": 11, "translatedPages": 11, "sentences": 36, "pairs": 30, "terms": 1, "reviews": 1},
+            "matched": 36,
+            "markdown": "",
+            "files": {"glossaryJson": 1966},
+            "generatedAt": "2026-12-05T19:00:00+08:00"
+        });
+        let d: CorpusDto = serde_json::from_value(raw).expect("语料库 JSON 应该能解析");
+        assert_eq!(d.title_id, 857023);
+        assert_eq!(d.title_name, "857023_x");
+        assert_eq!(d.terms.len(), 1);
+        assert_eq!(d.terms[0].zh, "真德");
+        assert!(d.terms[0].pin);
+        assert_eq!(d.recent[0][1], "太初之时");
+        assert_eq!(d.sentences[0].page, 2);
+        assert!(d.sentences[0].changed);
+        assert_eq!(d.reviews[0].applied[0][0], "진들");
+        assert_eq!(d.reviews[0].ms, 12832);
+        assert_eq!(d.totals.pairs, 30);
+        assert_eq!(d.matched, 36);
+    }
 
     #[test]
     fn urls_are_built_with_encoding() {

@@ -952,3 +952,187 @@ pub struct DownloadResultDto {
     #[serde(default)]
     pub bytes: i64,
 }
+
+// ---------------------------------------------------------------- 翻译语料库
+
+/// 术语条目（后端 glossary.json 里的那条）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorpusTermDto {
+    #[serde(default)]
+    pub ko: String,
+    #[serde(default)]
+    pub zh: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub pin: bool,
+}
+
+/// 页级韩中句对
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorpusSentenceDto {
+    #[serde(default)]
+    pub ko: String,
+    #[serde(default)]
+    pub zh: String,
+    #[serde(default)]
+    pub no: i64,
+    #[serde(default)]
+    pub page: i64,
+    /// review | vision | ocr
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub changed: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorpusEpisodeDto {
+    #[serde(default)]
+    pub no: i64,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub pages: i64,
+    #[serde(default)]
+    pub translated_pages: i64,
+    #[serde(default)]
+    pub sentences: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorpusIssueDto {
+    #[serde(default)]
+    pub ko: String,
+    #[serde(default)]
+    pub old: String,
+    #[serde(default)]
+    pub new: String,
+    #[serde(default)]
+    pub why: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorpusReviewDto {
+    #[serde(default)]
+    pub no: i64,
+    #[serde(default)]
+    pub page: i64,
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub changed: i64,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub issues: Vec<CorpusIssueDto>,
+    /// 写回术语表的条目：[[韩文, 中文], ...]
+    #[serde(default)]
+    pub applied: Vec<Vec<String>>,
+    #[serde(default)]
+    pub rounds: i64,
+    #[serde(default)]
+    pub tools: i64,
+    #[serde(default)]
+    pub ms: i64,
+    #[serde(default)]
+    pub model: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorpusTotalsDto {
+    #[serde(default)]
+    pub episodes: i64,
+    #[serde(default)]
+    pub pages: i64,
+    #[serde(default)]
+    pub translated_pages: i64,
+    #[serde(default)]
+    pub sentences: i64,
+    #[serde(default)]
+    pub pairs: i64,
+    #[serde(default)]
+    pub terms: i64,
+    #[serde(default)]
+    pub reviews: i64,
+}
+
+/// 一部的完整语料：术语 + 句对 + 审校 +（可选）整份 markdown
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorpusDto {
+    #[serde(default)]
+    pub title_id: i64,
+    #[serde(default)]
+    pub title_name: String,
+    #[serde(default)]
+    pub dir: String,
+    #[serde(default)]
+    pub updated: String,
+    #[serde(default)]
+    pub rev: String,
+    #[serde(default)]
+    pub terms: Vec<CorpusTermDto>,
+    /// 最近译法：[[韩文, 中文], ...]
+    #[serde(default)]
+    pub recent: Vec<Vec<String>>,
+    #[serde(default)]
+    pub sentences: Vec<CorpusSentenceDto>,
+    #[serde(default)]
+    pub episodes: Vec<CorpusEpisodeDto>,
+    #[serde(default)]
+    pub reviews: Vec<CorpusReviewDto>,
+    #[serde(default)]
+    pub totals: CorpusTotalsDto,
+    /// 命中（筛过之后的总数，可能大于 sentences.len()）
+    #[serde(default)]
+    pub matched: i64,
+    /// 整份文档（App 的「文档」页单独取，这里一般空）
+    #[serde(default)]
+    pub markdown: String,
+}
+
+/// 语料库列表里的一行
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorpusTitleDto {
+    #[serde(default)]
+    pub title_id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub sentences: i64,
+    #[serde(default)]
+    pub terms: i64,
+    #[serde(default)]
+    pub reviews: i64,
+    #[serde(default)]
+    pub pages: i64,
+    #[serde(default)]
+    pub translated_pages: i64,
+    #[serde(default)]
+    pub updated: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorpusTitlesDto {
+    #[serde(default)]
+    pub root: String,
+    #[serde(default)]
+    pub items: Vec<CorpusTitleDto>,
+}
+
+/// 语料库文档（markdown 原文）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorpusDocDto {
+    #[serde(default)]
+    pub markdown: String,
+}

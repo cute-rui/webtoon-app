@@ -116,6 +116,24 @@ fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
             let no = int_arg(args, "no").ok_or_else(|| "缺 no".to_string())?;
             Ok(to_value(&api::library_episode(&base, &dir, no)?)?)
         }
+        "corpus.titles" => {
+            let (base, _) = conn()?;
+            Ok(to_value(&api::corpus_titles(&base)?)?)
+        }
+        "corpus.get" => {
+            let (base, _) = conn()?;
+            let id = int_arg(args, "titleId").ok_or_else(|| "缺 titleId".to_string())?;
+            let no = int_arg(args, "no");
+            let q = str_arg(args, "q");
+            let limit = int_arg(args, "limit");
+            Ok(to_value(&api::corpus(&base, id, no, q.as_deref(), limit)?)?)
+        }
+        "corpus.md" => {
+            let (base, _) = conn()?;
+            let id = int_arg(args, "titleId").ok_or_else(|| "缺 titleId".to_string())?;
+            let limit = int_arg(args, "limit");
+            Ok(to_value(&api::corpus_md(&base, id, limit)?)?)
+        }
         "translate.texts" => {
             let (base, _) = conn()?;
             let texts: Vec<String> = args
