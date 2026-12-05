@@ -6,6 +6,7 @@ import moe.rui.webtoon.core.RepoException
 import moe.rui.webtoon.data.BoardDto
 import moe.rui.webtoon.data.PreviewDto
 import moe.rui.webtoon.data.SettingsDto
+import moe.rui.webtoon.data.UpdateInfoDto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -90,5 +91,28 @@ class DtoParseTest {
         val dto = Repo.parse<BoardDto>(raw)
         assertEquals("new", dto.tab)
         assertTrue(dto.items.isEmpty())
+    }
+
+    /** 自更新：Rust 的 update.check 输出必须能被这个 DTO 直接吃下 */
+    @Test
+    fun updateInfoPayloadMatchesRustOutput() {
+        val raw = """
+            {
+              "current": "0.1.11",
+              "latest": "0.1.12",
+              "hasUpdate": true,
+              "apkUrl": "https://github.com/cute-rui/webtoon-app/releases/download/v0.1.12/webtoon-app-0.1.12.apk",
+              "apkSize": 8123456,
+              "notes": "译注气泡自动换行",
+              "publishedAt": "2026-12-05T06:00:00Z",
+              "htmlUrl": "https://github.com/cute-rui/webtoon-app/releases/tag/v0.1.12"
+            }
+        """.trimIndent()
+
+        val dto = json.decodeFromString<UpdateInfoDto>(raw)
+        assertEquals("0.1.12", dto.latest)
+        assertTrue(dto.hasUpdate)
+        assertEquals(8123456L, dto.apkSize)
+        assertTrue(dto.apkUrl.endsWith(".apk"))
     }
 }

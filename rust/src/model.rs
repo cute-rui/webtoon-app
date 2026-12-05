@@ -917,3 +917,38 @@ pub struct LocalEpisodeDto {
     #[serde(default)]
     pub count: i64,
 }
+
+// ---------------------------------------------------------------- 自更新
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfoDto {
+    /// 当前安装的版本
+    #[serde(default)]
+    pub current: String,
+    /// 最新 release 的版本（tag 去掉 v）
+    #[serde(default)]
+    pub latest: String,
+    #[serde(default)]
+    pub has_update: bool,
+    /// release 里那个 .apk 的下载地址
+    #[serde(default)]
+    pub apk_url: String,
+    #[serde(default)]
+    pub apk_size: i64,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub published_at: String,
+    #[serde(default)]
+    pub html_url: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadResultDto {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub bytes: i64,
+}

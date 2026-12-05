@@ -224,3 +224,23 @@ data class LocalEpisodeDto(
     val images: List<String> = emptyList(),
     val count: Int = 0,
 )
+
+/** 自更新：GitHub 最新 release 与当前安装版本对比的结果 */
+@Serializable
+data class UpdateInfoDto(
+    val current: String = "",
+    val latest: String = "",
+    val hasUpdate: Boolean = false,
+    val apkUrl: String = "",
+    val apkSize: Long = 0,
+    val notes: String = "",
+    val publishedAt: String = "",
+    val htmlUrl: String = "",
+)
+
+/** 下载结果：本地 APK 路径与字节数 */
+@Serializable
+data class DownloadResultDto(
+    val path: String = "",
+    val bytes: Long = 0,
+)

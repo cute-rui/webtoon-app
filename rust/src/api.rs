@@ -251,6 +251,131 @@ pub fn library_episode(base: &str, dir: &str, no: i64) -> Result<LocalEpisodeDto
     serde_json::from_value(raw).map_err(|e| format!("本地单集解析失败：{e}"))
 }
 
+/// 版本号比较：`1.10.0` > `1.9.9`，忽略前导 v；非数字段按 0 处理
+pub fn version_newer(latest: &str, current: &str) -> bool {
+    fn parse(v: &str) -> Vec<u64> {
+        v.trim()
+            .trim_start_matches('v')
+            .split(|c: char| c == '.' || c == '-' || c == '+')
+            .map(|p| p.parse::<u64>().unwrap_or(0))
+            .collect()
+    }
+    let (mut a, mut b) = (parse(latest), parse(current));
+    let n = a.len().max(b.len());
+    a.resize(n, 0);
+    b.resize(n, 0);
+    a > b
+}
+
+/// 查 GitHub 最新 release（公开仓库，匿名即可，限流 60 次/小时）
+pub fn latest_release(base: &str, repo: &str) -> Result<Value, String> {
+    let url = format!(
+        "{}/repos/{repo}/releases/latest",
+        base.trim_end_matches('/')
+    );
+    match AGENT
+        .get(&url)
+        .set("Accept", "application/vnd.github+json")
+        .call()
+    {
+        Ok(resp) => resp
+            .into_json::<Value>()
+            .map_err(|e| format!("GitHub 返回的不是 JSON：{e}")),
+        Err(ureq::Error::Status(code, resp)) => {
+            let body = resp.into_string().unwrap_or_default();
+            let hint = match code {
+                403 | 429 => "（本机 IP 触发了 GitHub 匿名限流，稍后再试）",
+                404 => "（仓库不存在或还没发布过 release）",
+                _ => "",
+            };
+            Err(format!(
+                "GitHub HTTP {code}{hint}：{}",
+                truncate(body.trim(), 160)
+            ))
+        }
+        Err(ureq::Error::Transport(t)) => Err(format!("连不上 GitHub：{t}")),
+    }
+}
+
+/// 把 GitHub release JSON 归一成客户端要的 DTO
+pub fn update_info_from_raw(raw: &Value, current: &str) -> UpdateInfoDto {
+    let s = |k: &str| {
+        raw.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let latest = s("tag_name").trim_start_matches('v').to_string();
+
+    // 优先 webtoon-app-*.apk，其次任意第一个 .apk（.sha256 那种不算）
+    let assets: Vec<&Value> = raw
+        .get("assets")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().collect())
+        .unwrap_or_default();
+    let is_apk = |a: &&&Value| {
+        a.get("name")
+            .and_then(Value::as_str)
+            .map(|n| n.ends_with(".apk"))
+            .unwrap_or(false)
+    };
+    let pick = assets
+        .iter()
+        .find(|a| {
+            a.get("name")
+                .and_then(Value::as_str)
+                .map(|n| n.starts_with("webtoon-app-") && n.ends_with(".apk"))
+                .unwrap_or(false)
+        })
+        .or_else(|| assets.iter().find(|a| is_apk(a)));
+
+    let (apk_url, apk_size) = match pick {
+        Some(a) => (
+            a.get("browser_download_url")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            a.get("size").and_then(Value::as_i64).unwrap_or(0),
+        ),
+        None => (String::new(), 0),
+    };
+
+    // 草稿 / 预发布不出更新提示
+    let draft = raw.get("draft").and_then(Value::as_bool).unwrap_or(false);
+    let prerelease = raw
+        .get("prerelease")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let has_update = !draft
+        && !prerelease
+        && !latest.is_empty()
+        && !apk_url.is_empty()
+        && version_newer(&latest, current);
+
+    UpdateInfoDto {
+        current: current.to_string(),
+        latest,
+        has_update,
+        apk_url,
+        apk_size,
+        notes: s("body"),
+        published_at: s("published_at"),
+        html_url: s("html_url"),
+    }
+}
+
+/// 把 APK 下到本地路径（GitHub release 会 302 到 objects.githubusercontent.com，ureq 自动跟）
+pub fn download_to(url: &str, path: &str) -> Result<i64, String> {
+    let resp = AGENT
+        .get(url)
+        .call()
+        .map_err(|e| format!("下载失败：{e}"))?;
+    let mut f = std::fs::File::create(path).map_err(|e| format!("写文件失败：{e}"))?;
+    let mut reader = resp.into_reader();
+    let n = std::io::copy(&mut reader, &mut f).map_err(|e| format!("下载中断：{e}"))?;
+    Ok(n as i64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,5 +403,46 @@ mod tests {
     fn truncate_counts_chars_not_bytes() {
         assert_eq!(truncate("가나다라", 2), "가나…");
         assert_eq!(truncate("short", 10), "short");
+    }
+
+    #[test]
+    fn version_compare_works() {
+        assert!(version_newer("0.1.11", "0.1.10"));
+        assert!(version_newer("v1.0.0", "0.99.99"));
+        assert!(!version_newer("0.1.10", "0.1.10"));
+        assert!(!version_newer("0.1.9", "0.1.10"));
+        assert!(version_newer("1.2", "1.1.9"));
+    }
+
+    #[test]
+    fn update_info_picks_apk_and_compares_version() {
+        let raw = serde_json::json!({
+            "tag_name": "v0.1.12",
+            "body": "换行修复",
+            "html_url": "https://github.com/cute-rui/webtoon-app/releases/tag/v0.1.12",
+            "published_at": "2026-12-05T06:00:00Z",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {"name": "webtoon-app-0.1.12.apk.sha256", "size": 70, "browser_download_url": "https://x/s.sha256"},
+                {"name": "webtoon-app-0.1.12.apk", "size": 12345, "browser_download_url": "https://x/a.apk"}
+            ]
+        });
+        let d = update_info_from_raw(&raw, "0.1.11");
+        assert_eq!(d.latest, "0.1.12");
+        assert!(d.has_update);
+        assert_eq!(d.apk_size, 12345);
+        assert!(d.apk_url.ends_with("a.apk"));
+
+        assert!(!update_info_from_raw(&raw, "0.1.12").has_update);
+
+        let mut pre = raw.clone();
+        pre["prerelease"] = serde_json::json!(true);
+        assert!(!update_info_from_raw(&pre, "0.1.0").has_update);
+
+        let mut noapk = raw.clone();
+        noapk["assets"] = serde_json::json!([]);
+        assert!(!update_info_from_raw(&noapk, "0.1.0").has_update);
+        assert!(noapk["draft"].is_boolean());
     }
 }

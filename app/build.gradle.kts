@@ -89,6 +89,8 @@ android {
 
     buildFeatures {
         compose = true
+        // 自更新要用 BuildConfig.VERSION_NAME 拿当前安装版本
+        buildConfig = true
     }
 
     packaging {

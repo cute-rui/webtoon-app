@@ -83,6 +83,8 @@ Kotlin 侧 `Repo.parse<T>()` 统一拆包，`!ok` 时抛 `RepoException(message)
 | `library` | `{}` | `{totalBytes,totalHuman,storage,items[]}` |
 | `jobs` | `{}` | `JobDto[]` |
 | `glossary` | `{titleId}` | `{titleId,count,rev,terms[]}` |
+| `update.check` | `{current, repo?, base?}` | `UpdateInfoDto`（GitHub 最新 release 对比当前版本） |
+| `update.download` | `{url, path}` | `{path, bytes}` |
 
 `tab` 取值：`ranking / weekday / new / finished / genre / brand / daily`（Rust 侧校验，未知值直接报错，不发请求）。
 
@@ -176,6 +178,25 @@ keytool -genkeypair -v -keystore webtoon-release.jks -alias webtoon \
   -keyalg RSA -keysize 4096 -validity 10000
 base64 -w0 webtoon-release.jks | pbcopy   # 或 xclip，粘到 KEYSTORE_BASE64
 ```
+
+### 自更新（App 内检查 GitHub Release）
+
+App 启动时静默查一次 GitHub 的 `releases/latest`（Rust 侧 `update.check`，匿名访问，限流 60 次/小时）：
+
+- 有更高版本 → 顶部挂一条「新版本 vX · 下载中/已下载」，**并自动把 APK 下到 `cacheDir/update/`**；
+- 点「安装」→ `FileProvider` 给系统安装器一个 `content://` 的 APK，覆盖安装（同签名，数据保留）；
+- 点「忽略」→ 这一版不再提示，直到出现更高版本；
+- 设置页「更新」区块可手动检查，并显示当前/最新版本与 Release 说明。
+
+| method | args | data |
+| --- | --- | --- |
+| `update.check` | `{current, repo?, base?}` | `UpdateInfoDto`（`hasUpdate` 由 `version_newer` 判定，草稿/预发布不出提示） |
+| `update.download` | `{url, path}` | `{path, bytes}` |
+
+清单与权限：`REQUEST_INSTALL_PACKAGES` + `FILE_PROVIDER_PATHS`（`res/xml/file_paths.xml` 只放开 `update/`）。
+首次安装系统会要一次「允许安装未知应用」；没允许时设置页会直接跳到那个开关页。
+
+只有**同一个签名**的包才能覆盖安装，所以自更新依赖仓库 Secrets 里那把固定 keystore（见上一节）。
 
 ## 6. 已知边界
 

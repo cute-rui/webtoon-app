@@ -22,6 +22,7 @@ import moe.rui.webtoon.data.PreviewDto
 import moe.rui.webtoon.data.SearchDto
 import moe.rui.webtoon.data.SettingsDto
 import moe.rui.webtoon.data.TitleDto
+import moe.rui.webtoon.data.UpdateInfoDto
 
 class RepoException(message: String) : Exception(message)
 
@@ -141,5 +142,16 @@ object Repo {
         parse(callRaw("translate.episode.start", buildJsonObject {
             put("titleId", titleId)
             put("no", no)
+        }))
+
+    /** 自更新：查 GitHub 最新 release，和传入的当前版本比 */
+    suspend fun checkUpdate(current: String): UpdateInfoDto =
+        parse(callRaw("update.check", buildJsonObject { put("current", current) }))
+
+    /** 自更新：把 APK 下到本地（路径由 Kotlin 传，Rust 只负责流式写文件） */
+    suspend fun downloadUpdate(url: String, path: String): moe.rui.webtoon.data.DownloadResultDto =
+        parse(callRaw("update.download", buildJsonObject {
+            put("url", url)
+            put("path", path)
         }))
 }

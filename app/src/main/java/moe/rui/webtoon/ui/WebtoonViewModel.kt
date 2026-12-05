@@ -1,6 +1,10 @@
 package moe.rui.webtoon.ui
 
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,6 +14,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
+import androidx.core.content.FileProvider
+import moe.rui.webtoon.BuildConfig
 import moe.rui.webtoon.core.Repo
 import moe.rui.webtoon.data.BoardDto
 import moe.rui.webtoon.data.GlossaryDto
@@ -22,6 +29,7 @@ import moe.rui.webtoon.data.LibraryEpisodesDto
 import moe.rui.webtoon.data.LocalEpisodeDto
 import moe.rui.webtoon.data.OcrPageDto
 import moe.rui.webtoon.data.TitleDto
+import moe.rui.webtoon.data.UpdateInfoDto
 
 /** 三态：加载中 / 成功 / 失败。UI 只按这个渲染，不再各自造轮子。 */
 data class UiState<T>(
@@ -119,7 +127,11 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { Repo.init(filesDir) }
                 .onSuccess { _settings.value = it }
                 .onFailure { _bootError.value = it.message ?: "Rust 核心初始化失败" }
-            if (_bootError.value == null) refreshBoard()
+            if (_bootError.value == null) {
+                refreshBoard()
+                // 启动时静默查一次 GitHub release：有新版只在顶上挂一条提示，不打扰
+                checkUpdate(silent = true)
+            }
         }
     }
 
@@ -272,6 +284,101 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------------------------------------------------------------- 自更新（GitHub Release）
+
+    private val _update = MutableStateFlow(UpdateState())
+    val update: StateFlow<UpdateState> = _update.asStateFlow()
+
+    /** 当前安装版本（CI 用 tag 注入的 versionName） */
+    val currentVersion: String = runCatching { BuildConfig.VERSION_NAME }.getOrNull() ?: "0.0.0"
+
+    /**
+     * 查 GitHub 最新 release。
+     * @param silent 启动时静默检查：出错不留错误提示，避免网络不好时一开屏就红一片
+     */
+    fun checkUpdate(silent: Boolean = false) {
+        if (_update.value.checking || _update.value.downloading) return
+        _update.update { it.copy(checking = true, error = null) }
+        viewModelScope.launch {
+            runCatching { Repo.checkUpdate(currentVersion) }
+                .onSuccess { info ->
+                    _update.update { it.copy(checking = false, info = info, error = null) }
+                    // 有新版就顺手把包下下来，用户点「安装」时不用等
+                    if (info.hasUpdate && _update.value.readyPath == null) downloadUpdate()
+                }
+                .onFailure { e ->
+                    _update.update {
+                        it.copy(checking = false, error = if (silent) it.error else (e.message ?: "检查更新失败"))
+                    }
+                }
+        }
+    }
+
+    /** 下载最新 APK 到 cacheDir/update/，完成后 readyPath 有值 */
+    fun downloadUpdate() {
+        val info = _update.value.info ?: return
+        if (info.apkUrl.isBlank() || _update.value.downloading) return
+        _update.update { it.copy(downloading = true, error = null) }
+        viewModelScope.launch {
+            val dir = File(getApplication<Application>().cacheDir, "update").apply { mkdirs() }
+            // 一次只留一个包，避免缓存越堆越多
+            dir.listFiles()?.forEach { if (it.name.endsWith(".apk") && it.name != "webtoon-${info.latest}.apk") it.delete() }
+            val target = File(dir, "webtoon-${info.latest}.apk")
+            runCatching { Repo.downloadUpdate(info.apkUrl, target.absolutePath) }
+                .onSuccess { res ->
+                    _update.update {
+                        it.copy(
+                            downloading = false,
+                            readyPath = res.path.ifBlank { target.absolutePath },
+                            readyBytes = res.bytes,
+                        )
+                    }
+                }
+                .onFailure { e ->
+                    _update.update { it.copy(downloading = false, error = e.message ?: "下载失败") }
+                }
+        }
+    }
+
+    /**
+     * 拉起系统安装器。Android 8+ 必须先允许本应用「安装未知应用」，
+     * 没允许就先把用户送到那个开关页，回来后点一次即可。
+     */
+    fun installUpdate() {
+        val ctx = getApplication<Application>()
+        val path = _update.value.readyPath
+        if (path.isNullOrBlank() || !File(path).exists()) {
+            _update.update { it.copy(error = "安装包还没下载好") }
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
+            _update.update { it.copy(error = "请先允许「安装未知应用」，再回来点一次安装") }
+            runCatching {
+                ctx.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + ctx.packageName))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            return
+        }
+        runCatching {
+            val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", File(path))
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+        }.onFailure { e ->
+            _update.update { it.copy(error = e.message ?: "拉起安装器失败") }
+        }
+    }
+
+    /** 忽略这一版（下次启动不再提示，除非有更高版本） */
+    fun dismissUpdate() {
+        _update.update { it.copy(dismissedFor = it.info?.latest) }
+    }
+
     fun dismissBootError() {
         _bootError.update { null }
     }
@@ -306,3 +413,20 @@ private fun moe.rui.webtoon.data.EpisodeTranslationDto.toState(active: Boolean) 
     processedList = pages.map { it.processed || it.translated },
     pages = pageMap(),
 )
+
+/** 自更新状态 */
+data class UpdateState(
+    val checking: Boolean = false,
+    val info: UpdateInfoDto? = null,
+    val downloading: Boolean = false,
+    /** 下载好的本地 APK 路径 */
+    val readyPath: String? = null,
+    val readyBytes: Long = 0,
+    val error: String? = null,
+    /** 用户点了「忽略」的版本号 */
+    val dismissedFor: String? = null,
+) {
+    /** 值不值得在界面顶部挂提示 */
+    val showBanner: Boolean
+        get() = info?.hasUpdate == true && info.latest != dismissedFor
+}

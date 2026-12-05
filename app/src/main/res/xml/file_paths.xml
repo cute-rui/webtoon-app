@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 只有自更新下载的 APK 需要暴露给系统安装器，别的一律不给 -->
+<paths>
+    <cache-path name="update" path="update/" />
+    <files-path name="files_update" path="update/" />
+</paths>

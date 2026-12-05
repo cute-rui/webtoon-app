@@ -1,6 +1,7 @@
 package moe.rui.webtoon.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -15,6 +16,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -75,6 +77,7 @@ fun WebtoonApp(vm: WebtoonViewModel) {
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination
     val bootError by vm.bootError.collectAsStateWithLifecycle()
+    val update by vm.update.collectAsStateWithLifecycle()
     // 沉浸模式：阅读页上下滑动时收起外壳，向上滑/退出时恢复
     var barsVisible by remember { mutableStateOf(true) }
     val setBars: (Boolean) -> Unit = remember { { visible -> barsVisible = visible } }
@@ -126,6 +129,39 @@ fun WebtoonApp(vm: WebtoonViewModel) {
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     )
+                }
+            }
+            // 有新版时在顶部挂一条，不打断当前操作
+            if (update.showBanner) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    ) {
+                        Text(
+                            text = buildString {
+                                append("新版本 v")
+                                append(update.info?.latest)
+                                when {
+                                    update.downloading -> append(" · 下载中…")
+                                    update.readyPath != null -> append(" · 已下载")
+                                    else -> append(" · 待下载")
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            if (update.readyPath != null) vm.installUpdate() else vm.downloadUpdate()
+                        }) {
+                            Text(if (update.readyPath != null) "安装" else "下载")
+                        }
+                        TextButton(onClick = { vm.dismissUpdate() }) { Text("忽略") }
+                    }
                 }
             }
             CompositionLocalProvider(LocalImmersiveBars provides setBars) {

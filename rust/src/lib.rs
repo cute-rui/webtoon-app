@@ -145,6 +145,23 @@ fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
             let no = int_arg(args, "no").ok_or_else(|| "缺 no".to_string())?;
             Ok(api::start_episode_translation(&base, id, no)?)
         }
+        "update.check" => {
+            let repo = str_arg(args, "repo").unwrap_or_else(|| "cute-rui/webtoon-app".to_string());
+            let current = str_arg(args, "current").unwrap_or_else(|| "0.0.0".to_string());
+            let base =
+                str_arg(args, "base").unwrap_or_else(|| "https://api.github.com".to_string());
+            let raw = api::latest_release(&base, &repo)?;
+            Ok(to_value(&api::update_info_from_raw(&raw, &current))?)
+        }
+        "update.download" => {
+            let url = str_arg(args, "url").ok_or_else(|| "缺 url".to_string())?;
+            let path = str_arg(args, "path").ok_or_else(|| "缺 path".to_string())?;
+            if url.trim().is_empty() {
+                return Err("下载地址为空".to_string());
+            }
+            let bytes = api::download_to(&url, &path)?;
+            Ok(json!({ "path": path, "bytes": bytes }))
+        }
         "glossary" => {
             let (base, _) = conn()?;
             let id = int_arg(args, "titleId").ok_or_else(|| "缺 titleId".to_string())?;

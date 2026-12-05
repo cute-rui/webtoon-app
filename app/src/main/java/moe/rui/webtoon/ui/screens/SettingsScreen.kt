@@ -38,6 +38,7 @@ fun SettingsScreen(vm: WebtoonViewModel) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val health by vm.health.collectAsStateWithLifecycle()
     val saving by vm.savingSettings.collectAsStateWithLifecycle()
+    val update by vm.update.collectAsStateWithLifecycle()
 
     var baseUrl by remember(settings.baseUrl) { mutableStateOf(settings.baseUrl) }
     var pageLimit by remember(settings.pageLimit) { mutableStateOf(settings.pageLimit.toString()) }
@@ -123,6 +124,75 @@ fun SettingsScreen(vm: WebtoonViewModel) {
                 color = MaterialTheme.colorScheme.primary,
             )
         }
+
+        Spacer(Modifier.height(8.dp))
+        HorizontalDivider()
+        Text("更新", style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = "当前版本 v" + vm.currentVersion,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(
+            onClick = { vm.checkUpdate() },
+            enabled = !update.checking && !update.downloading,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                when {
+                    update.checking -> "检查中…"
+                    update.downloading -> "下载中…"
+                    else -> "检查更新（GitHub Release）"
+                }
+            )
+        }
+        update.info?.let { info ->
+            if (info.hasUpdate) {
+                Text(
+                    text = "发现新版本 v" + info.latest +
+                        if (info.apkSize > 0) "（" + (info.apkSize / 1024 / 1024) + " MB）" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                if (info.notes.isNotBlank()) {
+                    Text(
+                        text = info.notes.trim().take(400),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                when {
+                    update.downloading -> Text("正在下载安装包…", style = MaterialTheme.typography.labelSmall)
+                    update.readyPath != null -> Button(
+                        onClick = { vm.installUpdate() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("下载完成，点此安装") }
+                    else -> Text(
+                        text = "准备下载…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                Text(
+                    text = "已是最新版本（latest " + info.latest.ifBlank { "?" } + "）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+        update.error?.let { err ->
+            Text(
+                text = err,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        Text(
+            text = "更新走 GitHub Release：有新版会在顶部提示，下载后用系统安装器覆盖安装（同签名可保留数据）。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         Spacer(Modifier.height(8.dp))
         HorizontalDivider()
