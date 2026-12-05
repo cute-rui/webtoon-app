@@ -167,7 +167,7 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
                         val win = plan.firstOrNull { it.contains(index) }
                         // 这一页在第几窗 + 那一窗当前是「识图 12/20」还是「校准译文」
                         val winNo = if (win != null) plan.indexOf(win) + 1 else 0
-                        val maskText = buildString {
+                        val maskText = if (tr.queueNote.isNotBlank()) tr.queueNote else buildString {
                             if (winNo > 0 && plan.size > 1) {
                                 append("第 ").append(winNo).append("/").append(plan.size).append(" 窗 · ")
                             }

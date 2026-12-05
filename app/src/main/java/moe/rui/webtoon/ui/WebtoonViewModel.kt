@@ -215,26 +215,30 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
             val first = runCatching { Repo.episodeTranslation(titleId, no) }.getOrNull()
             if (first != null) {
                 plan = first.windows
-                _translate.value = first.toState(active = first.status != "done")
+                _translate.value = first.toState(active = first.status != "done", ep = no)
                 if (first.status == "done") return@launch
             }
+            // 同一部作品只允许一个补译任务在跑：别的集在跑时触发会被拒。
+            // 那不是错误，是排队 —— 挂上进度等着，等它收工再自动接手本集。
             runCatching { Repo.startEpisodeTranslation(titleId, no) }
-                .onFailure { e ->
-                    _translate.value = _translate.value.copy(active = false, error = e.message ?: "触发翻译失败")
-                    return@launch
-                }
-            repeat(180) {                       // 最多盯 6 分钟
+            var lastKick = System.currentTimeMillis()
+            repeat(360) {                       // 最多盯 12 分钟
                 delay(2000)
                 val d = runCatching { Repo.episodeTranslation(titleId, no) }
                     .getOrElse { e ->
                         _translate.value = _translate.value.copy(active = false, error = e.message ?: "读取译文失败")
                         return@launch
                     }
-                _translate.value = d.toState(active = d.status != "done").copy(
+                _translate.value = d.toState(active = d.status != "done", ep = no).copy(
                     // 后端每轮只回「剩余未译」的窗，这里保留触发时抓的完整计划
                     windows = plan.ifEmpty { d.windows },
                 )
                 if (d.status == "done") return@launch
+                // 没任何任务在跑（别的集跑完了 / 排队没排上）：隔 15 秒再踢一次，直到轮到本集
+                if (d.status == "idle" && System.currentTimeMillis() - lastKick > 15_000) {
+                    lastKick = System.currentTimeMillis()
+                    runCatching { Repo.startEpisodeTranslation(titleId, no) }
+                }
             }
         }
     }
@@ -417,27 +421,42 @@ data class TranslateState(
     val requestsPlanned: Int = 0,
     /** 后端拼好的一句话进度（「第 1/2 集 · 第 3/7 窗 · 识图 12/20 · 已发 13/210 个请求」） */
     val detail: String = "",
+    /** 后端正在翻别的集时，本集在排队 —— 这句话直接贴在遮罩上 */
+    val queueNote: String = "",
 )
 
-private fun moe.rui.webtoon.data.EpisodeTranslationDto.toState(active: Boolean) = TranslateState(
-    active = active,
-    status = status,
-    total = pagesTotal,
-    translated = pagesTranslated,
-    windowSize = windowSize,
-    windows = windows,
-    pageList = pages,
-    processedList = pages.map { it.processed || it.translated },
-    pages = pageMap(),
-    phase = progress?.phase ?: "",
-    windowIndex = progress?.windowIndex ?: 0,
-    windowTotal = progress?.windowTotal ?: 0,
-    windowPagesDone = progress?.windowPagesDone ?: 0,
-    windowPagesTotal = progress?.windowPagesTotal ?: 0,
-    requestsSent = progress?.requestsSent ?: 0,
-    requestsPlanned = progress?.requestsPlanned ?: 0,
-    detail = progress?.detail ?: "",
-)
+private fun moe.rui.webtoon.data.EpisodeTranslationDto.toState(active: Boolean, ep: Long) = run {
+    // 任务是作品级的，一次只跑一集：progress 里的窗号、请求数属于「正在跑的那一集」，
+    // 不是本集就当没有（否则本集遮罩上会挂着别人那集的窗号），只留一句排队提示。
+    val raw = progress
+    val mine = raw != null && (raw.currentEpisode == 0L || raw.currentEpisode == ep)
+    val note = if (raw != null && !mine) {
+        "排队中 · 后端在翻第 ${raw.currentEpisode} 话"
+    } else {
+        ""
+    }
+    val p = if (mine) raw else null
+    TranslateState(
+        active = active,
+        status = status,
+        total = pagesTotal,
+        translated = pagesTranslated,
+        windowSize = windowSize,
+        windows = windows,
+        pageList = pages,
+        processedList = pages.map { it.processed || it.translated },
+        pages = pageMap(),
+        phase = p?.phase ?: "",
+        windowIndex = p?.windowIndex ?: 0,
+        windowTotal = p?.windowTotal ?: 0,
+        windowPagesDone = p?.windowPagesDone ?: 0,
+        windowPagesTotal = p?.windowPagesTotal ?: 0,
+        requestsSent = p?.requestsSent ?: 0,
+        requestsPlanned = p?.requestsPlanned ?: 0,
+        detail = if (note.isNotBlank()) note else p?.detail ?: "",
+        queueNote = note,
+    )
+}
 
 /** 自更新状态 */
 data class UpdateState(
