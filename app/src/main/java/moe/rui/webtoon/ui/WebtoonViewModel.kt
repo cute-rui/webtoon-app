@@ -407,6 +407,16 @@ data class TranslateState(
     val processedList: List<Boolean> = emptyList(),
     val pages: Map<String, OcrPageDto> = emptyMap(),
     val error: String? = null,
+    /** 下面这些来自后端补译任务：哪一集哪一窗、窗内识到第几张、是不是在审校、发了多少请求 */
+    val phase: String = "",
+    val windowIndex: Int = 0,
+    val windowTotal: Int = 0,
+    val windowPagesDone: Int = 0,
+    val windowPagesTotal: Int = 0,
+    val requestsSent: Int = 0,
+    val requestsPlanned: Int = 0,
+    /** 后端拼好的一句话进度（「第 1/2 集 · 第 3/7 窗 · 识图 12/20 · 已发 13/210 个请求」） */
+    val detail: String = "",
 )
 
 private fun moe.rui.webtoon.data.EpisodeTranslationDto.toState(active: Boolean) = TranslateState(
@@ -419,6 +429,14 @@ private fun moe.rui.webtoon.data.EpisodeTranslationDto.toState(active: Boolean) 
     pageList = pages,
     processedList = pages.map { it.processed || it.translated },
     pages = pageMap(),
+    phase = progress?.phase ?: "",
+    windowIndex = progress?.windowIndex ?: 0,
+    windowTotal = progress?.windowTotal ?: 0,
+    windowPagesDone = progress?.windowPagesDone ?: 0,
+    windowPagesTotal = progress?.windowPagesTotal ?: 0,
+    requestsSent = progress?.requestsSent ?: 0,
+    requestsPlanned = progress?.requestsPlanned ?: 0,
+    detail = progress?.detail ?: "",
 )
 
 /** 自更新状态 */

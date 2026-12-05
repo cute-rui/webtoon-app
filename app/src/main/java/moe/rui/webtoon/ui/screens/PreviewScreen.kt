@@ -122,7 +122,9 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
                     text = when {
                         tr.error != null -> "翻译出错：${tr.error}"
                         tr.status == "loading" -> "正在问后端要译文…"
-                        tr.active -> "后端翻译中 ${tr.translated}/${tr.total} 页 · 第 ${(tr.translated / tr.windowSize.coerceAtLeast(1)) + 1} 窗"
+                        tr.active -> tr.detail.ifBlank {
+                            "后端翻译中 ${tr.translated}/${tr.total} 页 · 第 ${(tr.translated / tr.windowSize.coerceAtLeast(1)) + 1} 窗"
+                        }
                         tr.total > 0 -> "已译 ${tr.translated}/${tr.total} 页"
                         else -> "点一下让后端翻译这一集"
                     },
@@ -163,6 +165,19 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
                         val allDone = tr.status == "done"
                         val plan = tr.windows
                         val win = plan.firstOrNull { it.contains(index) }
+                        // 这一页在第几窗 + 那一窗当前是「识图 12/20」还是「校准译文」
+                        val winNo = if (win != null) plan.indexOf(win) + 1 else 0
+                        val maskText = buildString {
+                            if (winNo > 0 && plan.size > 1) {
+                                append("第 ").append(winNo).append("/").append(plan.size).append(" 窗 · ")
+                            }
+                            when {
+                                winNo > 0 && winNo == tr.windowIndex && tr.phase == "review" -> append("校准译文…")
+                                winNo > 0 && winNo == tr.windowIndex && tr.phase == "ocr" ->
+                                    append("识图 ").append(tr.windowPagesDone).append("/").append(tr.windowPagesTotal)
+                                else -> append("等待识图…")
+                            }
+                        }
                         // 「处理过」= 有缓存（空页也算）；translated 只表示有中文
                         fun processedAt(i: Int): Boolean =
                             tr.processedList.getOrNull(i) ?: tr.pages.containsKey(data.images.getOrNull(i))
@@ -182,7 +197,7 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                    Text("译文生成中…", style = MaterialTheme.typography.labelSmall)
+                                    Text(maskText, style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }

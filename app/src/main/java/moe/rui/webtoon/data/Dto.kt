@@ -181,6 +181,31 @@ data class EpisodePageDto(
     val page: OcrPageDto? = null,
 )
 
+/** 后端补译任务的细粒度进度：第几集第几窗、窗内识到第几张、是不是在审校、发了多少请求 */
+@Serializable
+data class TrProgressDto(
+    val status: String = "",
+    val pagesDone: Int = 0,
+    val pagesTotal: Int = 0,
+    val pagesSkipped: Int = 0,
+    val currentEpisode: Long = 0,
+    val message: String = "",
+    /** prepare | ocr | review | gap | done | failed */
+    val phase: String = "",
+    val episodeIndex: Int = 0,
+    val episodesTotal: Int = 0,
+    val windowIndex: Int = 0,
+    val windowTotal: Int = 0,
+    val windowPagesDone: Int = 0,
+    val windowPagesTotal: Int = 0,
+    val windowRequestsSent: Int = 0,
+    val windowRequestsPlanned: Int = 0,
+    val requestsSent: Int = 0,
+    val requestsPlanned: Int = 0,
+    /** 后端拼好的一句话进度，直接显示 */
+    val detail: String = "",
+)
+
 /** 一集的译文（后端算好的；App 只负责触发 + 轮询 + 画） */
 @Serializable
 data class EpisodeTranslationDto(
@@ -194,6 +219,8 @@ data class EpisodeTranslationDto(
     val windowSize: Int = 20,
     /** 后端给的窗口计划：每窗是「页序号」列表，第一窗从第一张未译图起 20 张 */
     val windows: List<List<Int>> = emptyList(),
+    /** 后台补译任务的细粒度进度（没有任务时为 null） */
+    val progress: TrProgressDto? = null,
     val pages: List<EpisodePageDto> = emptyList(),
 ) {
     fun pageMap(): Map<String, OcrPageDto> = pages
