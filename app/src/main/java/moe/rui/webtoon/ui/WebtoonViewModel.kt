@@ -286,7 +286,12 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- 自更新（GitHub Release）
 
-    private val _update = MutableStateFlow(UpdateState())
+    /** 「忽略这一版」要跨重启记住，否则每次开屏又弹同一条 */
+    private val prefs = app.getSharedPreferences("update", android.content.Context.MODE_PRIVATE)
+
+    private val _update = MutableStateFlow(
+        UpdateState(dismissedFor = prefs.getString("dismissedFor", null))
+    )
     val update: StateFlow<UpdateState> = _update.asStateFlow()
 
     /** 当前安装版本（CI 用 tag 注入的 versionName） */
@@ -376,7 +381,9 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 忽略这一版（下次启动不再提示，除非有更高版本） */
     fun dismissUpdate() {
-        _update.update { it.copy(dismissedFor = it.info?.latest) }
+        val latest = _update.value.info?.latest ?: return
+        prefs.edit().putString("dismissedFor", latest).apply()
+        _update.update { it.copy(dismissedFor = latest) }
     }
 
     fun dismissBootError() {
