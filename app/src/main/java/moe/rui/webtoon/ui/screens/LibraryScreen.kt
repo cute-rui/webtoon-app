@@ -93,6 +93,15 @@ private fun LibraryRow(item: LibraryItemDto, onClick: () -> Unit = {}) {
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(4.dp))
+            if (item.translating) {
+                Text(
+                    text = "翻译中 · " + item.translateDetail.ifBlank { "准备中" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Tag(item.bytesHuman)
                 // 翻译覆盖：后端读 cache/urls 与 cache/ocr 算出来，点进来之前就知道还差多少

@@ -116,6 +116,9 @@ data class LibraryItemDto(
     /** 已知原图页数 / 已译页数（后端读缓存算的，不联网） */
     val pages: Long = 0,
     val translated: Long = 0,
+    /** 后端此刻是否正在补译这部作品，以及实时进度 */
+    val translating: Boolean = false,
+    val translateDetail: String = "",
 )
 
 @Serializable

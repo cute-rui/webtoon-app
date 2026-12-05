@@ -116,6 +116,10 @@ pub struct LibItemDto {
     pub pages: i64,
     /// 其中已译的页数（同一页在 cache/ocr 里有缓存就算）
     pub translated: i64,
+    /// 后端此刻是否正在给这部作品补译
+    pub translating: bool,
+    /// 补译任务的实时进度，没在跑时为空
+    pub translate_detail: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -286,6 +290,8 @@ struct LibRaw {
     storage: String,
     pages: u64,
     translated: u64,
+    translating: bool,
+    translate_detail: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -533,6 +539,8 @@ pub fn library_from_raw(raw: &Value, base: &str, proxy: bool) -> Result<LibraryD
             },
             pages: it.pages as i64,
             translated: it.translated as i64,
+            translating: it.translating,
+            translate_detail: it.translate_detail.clone(),
         })
         .collect();
     Ok(LibraryDto {
