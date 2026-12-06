@@ -5,10 +5,13 @@
 //!   * 调用点本来就在 Kotlin 的 IO 线程上，同步阻塞最简单；
 //!   * 二进制能压在几 MB，冷启动更快。
 
+use crate::debuglog;
 use crate::model::*;
-use crate::util::{clamp_limit, clamp_page, encode_component};
+use crate::util::{absolutize, clamp_limit, clamp_page, encode_component};
 use once_cell::sync::Lazy;
 use serde_json::Value;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use ureq::Agent;
 
@@ -46,7 +49,8 @@ fn build_url(base: &str, path: &str, query: &[(&str, String)]) -> String {
 
 fn get_json(base: &str, path: &str, query: &[(&str, String)]) -> Result<Value, String> {
     let url = build_url(base, path, query);
-    match AGENT.get(&url).call() {
+    let t0 = std::time::Instant::now();
+    let out = match AGENT.get(&url).call() {
         Ok(resp) => resp
             .into_json::<Value>()
             .map_err(|e| format!("后端返回的不是 JSON（{path}）：{e}")),
@@ -60,7 +64,13 @@ fn get_json(base: &str, path: &str, query: &[(&str, String)]) -> Result<Value, S
         Err(ureq::Error::Transport(t)) => Err(format!(
             "连不上后端：{t}。检查设置里的地址（现在填的是 {base}），以及手机和它是否同一网络"
         )),
+    };
+    let ms = t0.elapsed().as_millis();
+    match &out {
+        Ok(_) => debuglog::record("GET", ms, true, &url),
+        Err(e) => debuglog::record("GET", ms, false, &format!("{e} ← {url}")),
     }
+    out
 }
 
 fn truncate(s: &str, n: usize) -> String {
@@ -144,7 +154,8 @@ pub fn glossary(base: &str, title_id: i64) -> Result<GlossaryDto, String> {
 
 fn post_json(base: &str, path: &str, body: &serde_json::Value) -> Result<Value, String> {
     let url = format!("{}{}", base.trim_end_matches('/'), path);
-    match AGENT.post(&url).send_json(body.clone()) {
+    let t0 = std::time::Instant::now();
+    let out = match AGENT.post(&url).send_json(body.clone()) {
         Ok(resp) => resp
             .into_json::<Value>()
             .map_err(|e| format!("后端返回的不是 JSON（{path}）：{e}")),
@@ -156,7 +167,13 @@ fn post_json(base: &str, path: &str, body: &serde_json::Value) -> Result<Value, 
             ))
         }
         Err(ureq::Error::Transport(t)) => Err(format!("连不上后端：{t}")),
+    };
+    let ms = t0.elapsed().as_millis();
+    match &out {
+        Ok(_) => debuglog::record("POST", ms, true, &url),
+        Err(e) => debuglog::record("POST", ms, false, &format!("{e} ← {url}")),
     }
+    out
 }
 
 /// 取一集每页的译文（读后端缓存，不触发模型）
@@ -250,13 +267,189 @@ pub fn library_episodes(base: &str, dir: &str) -> Result<LibraryEpisodesDto, Str
 }
 
 /// 本地库里某一集的图片地址（读后端磁盘，不联站点）
+///
+/// 后端给的是 `/files/…` 这种相对路径 —— 浏览器会自动补 origin，手机端不会。
+/// 这里统一补成绝对地址，否则 Coil 拿到 "/files/x.jpg" 直接当无效地址丢掉，
+/// 表现就是「本地库有集数、有译文，但一页图都出不来」。
 pub fn library_episode(base: &str, dir: &str, no: i64) -> Result<LocalEpisodeDto, String> {
     let raw = get_json(
         base,
         "/api/library/episode",
         &[("dir", dir.to_string()), ("no", no.to_string())],
     )?;
-    serde_json::from_value(raw).map_err(|e| format!("本地单集解析失败：{e}"))
+    let mut dto: LocalEpisodeDto =
+        serde_json::from_value(raw).map_err(|e| format!("本地单集解析失败：{e}"))?;
+    dto.images = dto
+        .images
+        .iter()
+        .map(|u| absolutize(base, u))
+        .filter(|u| !u.is_empty())
+        .collect();
+    dto.count = dto.images.len() as i64;
+    Ok(dto)
+}
+
+// ---------------------------------------------------------------- 离线下载这一集
+
+fn episode_dir(files_dir: &str, title_id: i64, no: i64) -> PathBuf {
+    Path::new(files_dir)
+        .join("episodes")
+        .join(title_id.to_string())
+        .join(format!("{no:04}"))
+}
+
+fn is_image(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str(),
+        "jpg" | "jpeg" | "png" | "webp"
+    )
+}
+
+fn scan_images(dir: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file() && is_image(p))
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+fn ext_of(url: &str) -> String {
+    let path = url.split('?').next().unwrap_or(url);
+    let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" | "png" | "webp" => ext,
+        _ => "jpg".to_string(),
+    }
+}
+
+fn files_dto(files_dir: &str, title_id: i64, no: i64, downloaded: i64) -> EpisodeFilesDto {
+    let dir = episode_dir(files_dir, title_id, no);
+    let files = scan_images(&dir);
+    let bytes = files
+        .iter()
+        .filter_map(|p| std::fs::metadata(p).ok())
+        .map(|m| m.len())
+        .sum();
+    EpisodeFilesDto {
+        count: files.len() as i64,
+        dir: dir.to_string_lossy().to_string(),
+        files: files
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect(),
+        bytes,
+        downloaded,
+    }
+}
+
+/// 这一集已经存在手机里的图片（按页序号排好），没有就返回空列表
+pub fn episode_files(files_dir: &str, title_id: i64, no: i64) -> Result<EpisodeFilesDto, String> {
+    Ok(files_dto(files_dir, title_id, no, 0))
+}
+
+/// 这一集的原图地址：给了本地目录就走 /api/library/episode，否则走站点那一集的接口
+fn episode_image_urls(
+    base: &str,
+    title_id: i64,
+    no: i64,
+    dir: Option<&str>,
+) -> Result<Vec<String>, String> {
+    match dir.map(str::trim).filter(|d| !d.is_empty()) {
+        Some(dir) => {
+            let raw = get_json(
+                base,
+                "/api/library/episode",
+                &[("dir", dir.to_string()), ("no", no.to_string())],
+            )?;
+            let dto: LocalEpisodeDto =
+                serde_json::from_value(raw).map_err(|e| format!("本地单集解析失败：{e}"))?;
+            Ok(dto
+                .images
+                .iter()
+                .map(|u| absolutize(base, u))
+                .collect::<Vec<_>>())
+        }
+        None => {
+            let raw = get_json(base, &format!("/api/episode/{title_id}/{no}"), &[])?;
+            // 走代理改写：手机端不直连 Naver CDN
+            let dto = preview_from_raw(&raw, base, true)?;
+            Ok(dto.images)
+        }
+    }
+}
+
+/// 把这一集的所有图片存到手机里（已存在的跳过），返回按页序号排好的本地路径。
+///
+/// 为什么要它：图片本身在阅读时是一张张现拉的，翻到最后一页就退回去重拉；
+/// 离线（地铁里、后端重启）更是直接白屏。译注要预翻译，图也要能预下载。
+pub fn download_episode(
+    base: &str,
+    files_dir: &str,
+    title_id: i64,
+    no: i64,
+    dir: Option<&str>,
+) -> Result<EpisodeFilesDto, String> {
+    let urls = episode_image_urls(base, title_id, no, dir)?;
+    if urls.is_empty() {
+        return Err("这一集没有可下载的图片".to_string());
+    }
+    let out_dir = episode_dir(files_dir, title_id, no);
+    std::fs::create_dir_all(&out_dir).map_err(|e| format!("建目录失败：{e}"))?;
+    let mut downloaded = 0i64;
+    for (i, url) in urls.iter().enumerate() {
+        let path = out_dir.join(format!("{:04}.{}", i + 1, ext_of(url)));
+        if let Ok(meta) = std::fs::metadata(&path) {
+            if meta.len() > 0 {
+                continue;
+            }
+        }
+        let t0 = std::time::Instant::now();
+        let got = AGENT
+            .get(url)
+            .call()
+            .map_err(|e| format!("下载第 {} 张失败：{e}", i + 1))
+            .and_then(|resp| {
+                let mut buf: Vec<u8> = Vec::new();
+                resp.into_reader()
+                    .read_to_end(&mut buf)
+                    .map_err(|e| format!("读第 {} 张失败：{e}", i + 1))?;
+                if buf.is_empty() {
+                    return Err(format!("第 {} 张是空内容", i + 1));
+                }
+                std::fs::write(&path, &buf).map_err(|e| format!("写第 {} 张失败：{e}", i + 1))?;
+                Ok(buf.len())
+            });
+        match got {
+            Ok(n) => {
+                downloaded += 1;
+                debuglog::record(
+                    "IMG",
+                    t0.elapsed().as_millis(),
+                    true,
+                    &format!("{n} 字节 ← {url}"),
+                );
+            }
+            Err(e) => {
+                debuglog::record(
+                    "IMG",
+                    t0.elapsed().as_millis(),
+                    false,
+                    &format!("{e} ← {url}"),
+                );
+                return Err(e);
+            }
+        }
+    }
+    Ok(files_dto(files_dir, title_id, no, downloaded))
 }
 
 /// 版本号比较：`1.10.0` > `1.9.9`，忽略前导 v；非数字段按 0 处理
@@ -489,6 +682,37 @@ pub fn corpus_md(base: &str, title_id: i64, limit: Option<i64>) -> Result<Corpus
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_ext_falls_back_to_jpg() {
+        assert_eq!(ext_of("https://a/x.JPEG"), "jpeg");
+        assert_eq!(ext_of("https://a/x.png?t=1"), "png");
+        assert_eq!(ext_of("https://a/x"), "jpg");
+        assert_eq!(ext_of("https://a/x.webp"), "webp");
+    }
+
+    /// 离线目录只认图片，且按文件名排序（页序号即文件名）
+    #[test]
+    fn offline_dir_keeps_sorted_images_only() {
+        let mut dir = std::env::temp_dir();
+        dir.push(format!("webtoon-offline-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let files_dir = dir.to_string_lossy().to_string();
+        let ep = episode_dir(&files_dir, 42, 3);
+        std::fs::create_dir_all(&ep).unwrap();
+        std::fs::write(ep.join("0002.jpg"), b"bb").unwrap();
+        std::fs::write(ep.join("0001.png"), b"a").unwrap();
+        std::fs::write(ep.join("notes.txt"), b"x").unwrap();
+        let dto = files_dto(&files_dir, 42, 3, 0);
+        assert_eq!(dto.count, 2);
+        assert_eq!(dto.bytes, 3);
+        assert!(dto.files[0].ends_with("0001.png"));
+        assert!(dto.dir.contains("42"));
+        // 没下载过的集就是 0 张，不报错
+        assert_eq!(files_dto(&files_dir, 42, 99, 0).count, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// 语料库接口的字段契约：后端加字段不该影响解析，必需字段要能落到 DTO 上
     #[test]

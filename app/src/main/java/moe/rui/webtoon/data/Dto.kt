@@ -13,6 +13,37 @@ data class SettingsDto(
     val pageLimit: Int = 24,
     val proxyImages: Boolean = true,
     val theme: String = "system",
+    /** 调试模式：记下每次请求的方法/地址/耗时/错误，设置页里直接看 */
+    val debug: Boolean = false,
+    /** 预翻译：打开阅读页就自动让后端把这集译完，不必先开「译注」 */
+    val preTranslate: Boolean = false,
+)
+
+/** 手机本地的离线图片：files 按页序号排好，可直接喂给 Coil */
+@Serializable
+data class EpisodeFilesDto(
+    val count: Int = 0,
+    val dir: String = "",
+    val files: List<String> = emptyList(),
+    val bytes: Long = 0,
+    /** 这次新下载的张数（0 = 之前就都在本地） */
+    val downloaded: Int = 0,
+)
+
+/** 调试日志里的一条 */
+@Serializable
+data class DebugEntryDto(
+    val at: Long = 0,
+    val scope: String = "",
+    val ms: Long = 0,
+    val ok: Boolean = true,
+    val text: String = "",
+)
+
+@Serializable
+data class DebugLogDto(
+    val enabled: Boolean = false,
+    val entries: List<DebugEntryDto> = emptyList(),
 )
 
 @Serializable

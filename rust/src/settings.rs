@@ -20,6 +20,10 @@ pub struct Settings {
     pub proxy_images: bool,
     /// system | light | dark
     pub theme: String,
+    /// 调试模式：在设置页直接看最近的请求/错误（Rust 侧环形缓冲）
+    pub debug: bool,
+    /// 预翻译：打开阅读页就自动让后端把这集译完，不等用户开「译注」
+    pub pre_translate: bool,
 }
 
 impl Default for Settings {
@@ -29,6 +33,8 @@ impl Default for Settings {
             page_limit: 24,
             proxy_images: true,
             theme: "system".to_string(),
+            debug: false,
+            pre_translate: false,
         }
     }
 }
@@ -77,6 +83,8 @@ pub struct SettingsDto {
     pub page_limit: i64,
     pub proxy_images: bool,
     pub theme: String,
+    pub debug: bool,
+    pub pre_translate: bool,
 }
 
 impl From<&Settings> for SettingsDto {
@@ -86,6 +94,8 @@ impl From<&Settings> for SettingsDto {
             page_limit: s.page_limit,
             proxy_images: s.proxy_images,
             theme: s.theme.clone(),
+            debug: s.debug,
+            pre_translate: s.pre_translate,
         }
     }
 }
@@ -107,6 +117,7 @@ mod tests {
         assert_eq!(s.page_limit, 24);
         assert!(s.proxy_images);
         assert_eq!(s.theme, "system");
+        assert!(!s.debug);
         assert!(s.base_url.starts_with("http://"));
     }
 
@@ -116,12 +127,14 @@ mod tests {
         let s = Settings {
             base_url: "http://10.1.2.3:8787/".into(),
             page_limit: 30,
+            debug: true,
             ..Settings::default()
         };
         s.save(&dir).unwrap();
         let back = Settings::load(&dir);
         assert_eq!(back.base_url, "http://10.1.2.3:8787/"); // 原始值落盘，归一化由调用方做
         assert_eq!(back.page_limit, 30);
+        assert!(back.debug);
         assert!(Settings::path_in(&dir).exists());
     }
 
@@ -132,6 +145,8 @@ mod tests {
             page_limit: 1000,
             proxy_images: false,
             theme: "neon".into(),
+            debug: false,
+            pre_translate: false,
         };
         s.normalize();
         assert_eq!(s.base_url, "http://192.168.0.2:8787");

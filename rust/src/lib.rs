@@ -17,6 +17,7 @@
 //! ```
 
 mod api;
+mod debuglog;
 mod jni_bridge;
 mod model;
 mod settings;
@@ -116,6 +117,32 @@ fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
             let no = int_arg(args, "no").ok_or_else(|| "缺 no".to_string())?;
             Ok(to_value(&api::library_episode(&base, &dir, no)?)?)
         }
+        "episode.files" => {
+            let dir = files_dir()?;
+            let id = int_arg(args, "titleId").ok_or_else(|| "缺 titleId".to_string())?;
+            let no = int_arg(args, "no").ok_or_else(|| "缺 no".to_string())?;
+            Ok(to_value(&api::episode_files(&dir, id, no)?)?)
+        }
+        "episode.download" => {
+            let (base, _) = conn()?;
+            let dir = files_dir()?;
+            let id = int_arg(args, "titleId").ok_or_else(|| "缺 titleId".to_string())?;
+            let no = int_arg(args, "no").ok_or_else(|| "缺 no".to_string())?;
+            // 本地库阅读时传 titleDir，站点阅读时不传（走 /api/episode）
+            let title_dir = str_arg(args, "titleDir").filter(|d| !d.trim().is_empty());
+            Ok(to_value(&api::download_episode(
+                &base,
+                &dir,
+                id,
+                no,
+                title_dir.as_deref(),
+            )?)?)
+        }
+        "debug.get" => Ok(to_value(&debuglog::snapshot_dto())?),
+        "debug.clear" => {
+            debuglog::clear();
+            Ok(to_value(&debuglog::snapshot_dto())?)
+        }
         "corpus.titles" => {
             let (base, _) = conn()?;
             Ok(to_value(&api::corpus_titles(&base)?)?)
@@ -207,6 +234,7 @@ fn init(args: &Value) -> Result<Value, String> {
     }
     s.normalize();
     s.save(&dir)?;
+    debuglog::set_enabled(s.debug);
     let dto = SettingsDto::from(&s);
     {
         let mut guard = CTX.lock().map_err(|_| "状态锁被污染".to_string())?;
@@ -251,6 +279,18 @@ fn conn() -> Result<(String, bool), String> {
     })
 }
 
+/// 应用私有目录（图片缓存放这里；Android 上就是 filesDir）
+fn files_dir() -> Result<String, String> {
+    with_ctx(|ctx| {
+        let d = ctx.files_dir.to_string_lossy().to_string();
+        if d.trim().is_empty() {
+            Err("应用目录不可用（Kotlin 侧 init 没带 filesDir）".to_string())
+        } else {
+            Ok(d)
+        }
+    })
+}
+
 fn settings_dto() -> Result<SettingsDto, String> {
     with_ctx(|ctx| Ok(SettingsDto::from(&ctx.settings)))
 }
@@ -269,8 +309,15 @@ fn settings_set(args: &Value) -> Result<Value, String> {
     if let Some(v) = args.get("theme").and_then(Value::as_str) {
         next.theme = v.to_string();
     }
+    if let Some(v) = args.get("debug").and_then(Value::as_bool) {
+        next.debug = v;
+    }
+    if let Some(v) = args.get("preTranslate").and_then(Value::as_bool) {
+        next.pre_translate = v;
+    }
     next.normalize();
     next.save(&dir)?;
+    debuglog::set_enabled(next.debug);
     let dto = SettingsDto::from(&next);
     with_ctx_mut(|ctx| {
         ctx.settings = next;

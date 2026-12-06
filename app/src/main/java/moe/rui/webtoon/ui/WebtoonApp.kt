@@ -44,6 +44,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import moe.rui.webtoon.ui.screens.BoardScreen
 import moe.rui.webtoon.ui.screens.CorpusScreen
+import moe.rui.webtoon.ui.screens.DebugScreen
 import moe.rui.webtoon.ui.screens.LibraryEpisodesScreen
 import moe.rui.webtoon.ui.screens.LibraryScreen
 import moe.rui.webtoon.ui.screens.PreviewScreen
@@ -66,6 +67,7 @@ private fun titleFor(route: String?): String = when {
     route.startsWith("preview") || route.startsWith("local") -> "阅读"
     route.startsWith("corpus") -> "语料库"
     route.startsWith("libraryEpisodes") -> "本地单集"
+    route == "debug" -> "调试日志"
     route == "search" -> "搜索"
     route == "library" -> "本地库"
     route == "settings" -> "设置"
@@ -194,7 +196,10 @@ fun WebtoonApp(vm: WebtoonViewModel) {
                     val no = entry.arguments?.getString("no")?.toLongOrNull() ?: 0L
                     PreviewScreen(vm, 0L, no, localDir = dir)
                 }
-                composable("settings") { SettingsScreen(vm) }
+                composable("settings") {
+                    SettingsScreen(vm) { nav.navigate("debug") }
+                }
+                composable("debug") { DebugScreen(vm) }
                 composable("corpus/{id}") { entry ->
                     val id = entry.arguments?.getString("id")?.toLongOrNull() ?: 0L
                     LaunchedEffect(id) { vm.openCorpus(id) }

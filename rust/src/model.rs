@@ -923,6 +923,44 @@ pub struct LibraryEpisodesDto {
     pub episodes: Vec<LibraryEpisodeDto>,
 }
 
+/// 手机本地的离线图片集合：files 按页序号排好，可直接喂给图片加载器
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpisodeFilesDto {
+    #[serde(default)]
+    pub count: i64,
+    #[serde(default)]
+    pub dir: String,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub bytes: u64,
+    /// 这次调用新下载的张数（0 = 之前就都在本地了）
+    #[serde(default)]
+    pub downloaded: i64,
+}
+
+/// 调试日志的一条记录
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugEntryDto {
+    /// epoch 毫秒，格式化交给 Kotlin
+    pub at: u64,
+    /// GET / POST / IMG / 方法名
+    pub scope: String,
+    pub ms: u64,
+    pub ok: bool,
+    pub text: String,
+}
+
+/// 调试日志整体：开关状态 + 最近的条目（最新在最前）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugLogDto {
+    pub enabled: bool,
+    pub entries: Vec<DebugEntryDto>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalEpisodeDto {

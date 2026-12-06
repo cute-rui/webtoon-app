@@ -82,6 +82,10 @@ Kotlin 侧 `Repo.parse<T>()` 统一拆包，`!ok` 时抛 `RepoException(message)
 | `episode` | `{titleId, no}` | `{access, accessText, subtitle, images[]}` |
 | `library` | `{}` | `{totalBytes,totalHuman,storage,items[]}`（每项多带 `pages` / `translated`：这部作品已知页数与已译页数，后端读缓存算，不联网） |
 | `library.episodes` | `{dir}` | `{dir,storage,episodes[]}`（每集多带 `no` / `pages` / `translated`：这一集的翻译覆盖） |
+| `episode.files` | `{titleId, no}` | `{count,dir,files[],bytes,downloaded}`（手机里已存的图，按页序号排好） |
+| `episode.download` | `{titleId, no, titleDir?}` | 同上（先把这一集的图拉到本地，已存在的跳过；titleDir 非空则从本地库取） |
+| `debug.get` | `{}` | `{enabled, entries[]}`（每次请求的方法/地址/耗时/错误原文，最新在前，最多 300 条） |
+| `debug.clear` | `{}` | 同上（清空后返回空列表） |
 | `jobs` | `{}` | `JobDto[]` |
 | `glossary` | `{titleId}` | `{titleId,count,rev,terms[]}` |
 | `update.check` | `{current, repo?, base?}` | `UpdateInfoDto`（GitHub 最新 release 对比当前版本） |
@@ -99,6 +103,10 @@ Kotlin 侧 `Repo.parse<T>()` 统一拆包，`!ok` 时抛 `RepoException(message)
 - 默认后端：`http://192.168.0.100:8787`（设置页可改，写进 `filesDir/webtoon-settings.json`）
 - 明文 HTTP：`AndroidManifest` 里 `usesCleartextTraffic="true"`，因为局域网后端一般没有证书
 - 图片代理：默认开（`proxyImages=true`）→ 封面/原图变成 `{base}/api/img?u=…`
+- 预翻译：默认关（`preTranslate=false`）；开了之后打开阅读页就让后端把这集译完，不必先点「译注」
+- 调试模式：默认关（`debug=false`）；开了之后 Rust 侧记下每次请求，设置页 →「查看调试日志」
+- 离线图片：`filesDir/episodes/<titleId>/<0001>/`，页序号即文件名（`0001.jpg`…），
+  下载过的一集阅读时直接用 `file://` 本地图，不再走网络
 
 ---
 
@@ -204,6 +212,26 @@ App 启动时静默查一次 GitHub 的 `releases/latest`（Rust 侧 `update.che
 下载走 `update.download`：先写 `<path>.part` 再改名，断流不会留下半截包；失败自动重试 3 次，
 读超时按大文件放宽到 120 秒（普通接口是 25 秒）。
 只有**同一个签名**的包才能覆盖安装，所以自更新依赖仓库 Secrets 里那把固定 keystore（见上一节）。
+
+## 5.2 本地库图片为什么曾经是空白
+
+后端 `/api/library/episode` 给的是 **`/files/835753_…/001.jpg`** 这种相对路径 ——
+浏览器会自动补 origin，手机端没有可补的东西。Coil 拿到不带 scheme 的地址直接当无效
+model 丢掉，表现就是「本地库能列出集数、能显示译文覆盖，但一页图都出不来」。
+
+修法在 Rust 侧（`util::absolutize`）：所有来自后端的相对路径统一补成绝对地址，再交给 UI。
+这条规则只写一次，本地库阅读、站点阅读、离线下载都走它。
+
+## 5.3 阅读页的三个开关
+
+| 开关 | 管什么 | 代价 |
+| --- | --- | --- |
+| 译注 | 是否把译文叠到图上 | 只看已有缓存时零成本 |
+| 预翻译 | 打开这一集就**让后端开译**（不等你开译注） | 每页一次识图，后端排队跑 |
+| 下载 | 把这一集的图存到手机上 | 一集 ~100 张 × 120KB ≈ 12MB；存完 `file://` 读，离线可看 |
+
+「预翻译」与「译注」是两件事：前者让后端干活，后者只决定要不要画到图上。
+所以「只想先把字译好、回头再看」也可以——开着预翻译、关着译注即可。
 
 ## 6. 已知边界
 

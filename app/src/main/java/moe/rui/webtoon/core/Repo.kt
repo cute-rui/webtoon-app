@@ -14,6 +14,8 @@ import moe.rui.webtoon.data.BoardDto
 import moe.rui.webtoon.data.CorpusDocDto
 import moe.rui.webtoon.data.CorpusDto
 import moe.rui.webtoon.data.CorpusTitlesDto
+import moe.rui.webtoon.data.DebugLogDto
+import moe.rui.webtoon.data.EpisodeFilesDto
 import moe.rui.webtoon.data.EpisodeTranslationDto
 import moe.rui.webtoon.data.LibraryEpisodesDto
 import moe.rui.webtoon.data.LocalEpisodeDto
@@ -74,12 +76,41 @@ object Repo {
         pageLimit: Int,
         proxyImages: Boolean,
         theme: String,
+        debug: Boolean,
+        preTranslate: Boolean,
     ): SettingsDto = parse(callRaw("settings.set", buildJsonObject {
         put("baseUrl", baseUrl)
         put("pageLimit", pageLimit)
         put("proxyImages", proxyImages)
         put("theme", theme)
+        put("debug", debug)
+        put("preTranslate", preTranslate)
     }))
+
+    /** 手机里已经存了哪几页（不联网） */
+    suspend fun episodeFiles(titleId: Long, no: Long): EpisodeFilesDto =
+        parse(callRaw("episode.files", buildJsonObject {
+            put("titleId", titleId)
+            put("no", no)
+        }))
+
+    /**
+     * 把这一集的图存到手机里（已存在的跳过）。
+     * titleDir 非空 = 从本地库读；为空 = 从站点取（后端代理）。
+     */
+    suspend fun downloadEpisode(
+        titleId: Long,
+        no: Long,
+        titleDir: String? = null,
+    ): EpisodeFilesDto = parse(callRaw("episode.download", buildJsonObject {
+        put("titleId", titleId)
+        put("no", no)
+        if (!titleDir.isNullOrBlank()) put("titleDir", titleDir)
+    }))
+
+    suspend fun debugLog(): DebugLogDto = parse(callRaw("debug.get"))
+
+    suspend fun clearDebugLog(): DebugLogDto = parse(callRaw("debug.clear"))
 
     suspend fun health(): HealthDto = parse(callRaw("health"))
 

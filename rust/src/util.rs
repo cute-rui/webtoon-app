@@ -77,9 +77,47 @@ pub fn normalize_base(raw: &str) -> String {
     s
 }
 
+/// 后端给的相对路径（`/files/…`）补成绝对地址。
+///
+/// 浏览器里 `/files/x.jpg` 能直接取到，手机端没有 origin 可依赖：Coil 拿到的
+/// 必须是一整条 URL，否则图片永远加载不出来（本地库「有翻译没图」就是这么来的）。
+pub fn absolutize(base: &str, path: &str) -> String {
+    let path = path.trim();
+    if path.is_empty() {
+        return String::new();
+    }
+    if path.starts_with("http://") || path.starts_with("https://") || path.starts_with("file:") {
+        return path.to_string();
+    }
+    let base = base.trim_end_matches('/');
+    if base.is_empty() {
+        return path.to_string();
+    }
+    format!("{base}/{}", path.trim_start_matches('/'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn absolutize_prefixes_relative_paths() {
+        assert_eq!(
+            absolutize("http://h:8787", "/files/a.jpg"),
+            "http://h:8787/files/a.jpg"
+        );
+        assert_eq!(
+            absolutize("http://h:8787/", "files/a.jpg"),
+            "http://h:8787/files/a.jpg"
+        );
+        // 已经是绝对地址就别动（远程阅读的 /api/img?u=… 走这条）
+        assert_eq!(
+            absolutize("http://h:8787", "https://x/y.jpg"),
+            "https://x/y.jpg"
+        );
+        assert_eq!(absolutize("", "/files/a.jpg"), "/files/a.jpg");
+        assert_eq!(absolutize("http://h:8787", "   "), "");
+    }
 
     #[test]
     fn encode_keeps_unreserved_and_escapes_the_rest() {

@@ -20,6 +20,8 @@ import moe.rui.webtoon.BuildConfig
 import moe.rui.webtoon.core.Repo
 import moe.rui.webtoon.data.BoardDto
 import moe.rui.webtoon.data.CorpusDto
+import moe.rui.webtoon.data.DebugLogDto
+import moe.rui.webtoon.data.EpisodeFilesDto
 import moe.rui.webtoon.data.GlossaryDto
 import moe.rui.webtoon.data.HealthDto
 import moe.rui.webtoon.data.LibraryDto
@@ -97,6 +99,20 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
     /** 语料库文档（Markdown 原文），进「文档」页才拉 */
     private val _corpusDoc = MutableStateFlow<String?>(null)
     val corpusDoc: StateFlow<String?> = _corpusDoc.asStateFlow()
+
+    /** 手机里这一集已下载的图片（空 = 没下载，阅读时走网络） */
+    private val _epFiles = MutableStateFlow(EpisodeFilesDto())
+    val epFiles: StateFlow<EpisodeFilesDto> = _epFiles.asStateFlow()
+
+    private val _downloading = MutableStateFlow(false)
+    val downloading: StateFlow<Boolean> = _downloading.asStateFlow()
+
+    private val _downloadError = MutableStateFlow<String?>(null)
+    val downloadError: StateFlow<String?> = _downloadError.asStateFlow()
+
+    /** 调试日志（开关关着时 entries 为空） */
+    private val _debugLog = MutableStateFlow(DebugLogDto())
+    val debugLog: StateFlow<DebugLogDto> = _debugLog.asStateFlow()
 
     private var corpusTitleId: Long = 0L
 
@@ -270,6 +286,48 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
     /** 打开本地某一集（图片走 /files/，不联站点） */
     fun openLocalEpisode(dir: String, no: Long) = load(_localEp) { Repo.libraryEpisode(dir, no) }
 
+    // ---------------------------------------------------------------- 离线下载 / 调试日志
+
+    /** 手机里这一集已经存了哪几页（打开阅读页时问一次） */
+    fun refreshEpisodeFiles(titleId: Long, no: Long) {
+        if (titleId <= 0 || no <= 0) return
+        // 换集先清空：否则上一集已下载的图会被套到这一集上
+        _epFiles.value = EpisodeFilesDto()
+        viewModelScope.launch {
+            runCatching { Repo.episodeFiles(titleId, no) }
+                .onSuccess { _epFiles.value = it }
+                .onFailure { /* 拉不到就按「没下载」处理，不打扰阅读 */ }
+        }
+    }
+
+    /** 下载这一集的所有图片（已存在的跳过），完成后切成本地图片显示 */
+    fun downloadEpisode(titleId: Long, no: Long, titleDir: String? = null) {
+        if (titleId <= 0 || no <= 0) return
+        if (_downloading.value) return
+        _downloading.value = true
+        _downloadError.value = null
+        viewModelScope.launch {
+            runCatching { Repo.downloadEpisode(titleId, no, titleDir) }
+                .onSuccess { _epFiles.value = it }
+                .onFailure { _downloadError.value = it.message ?: "下载失败" }
+            _downloading.value = false
+        }
+    }
+
+    fun refreshDebugLog() {
+        viewModelScope.launch {
+            runCatching { Repo.debugLog() }
+                .onSuccess { _debugLog.value = it }
+                .onFailure { _debugLog.value = _debugLog.value.copy(entries = emptyList()) }
+        }
+    }
+
+    fun clearDebugLog() {
+        viewModelScope.launch {
+            runCatching { Repo.clearDebugLog() }.onSuccess { _debugLog.value = it }
+        }
+    }
+
     // ---------------------------------------------------------------- 术语表
 
     fun openGlossary(titleId: Long) = load(_glossary) { Repo.glossary(titleId) }
@@ -304,10 +362,17 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- 设置
 
-    fun saveSettings(baseUrl: String, pageLimit: Int, proxyImages: Boolean, theme: String) {
+    fun saveSettings(
+        baseUrl: String,
+        pageLimit: Int,
+        proxyImages: Boolean,
+        theme: String,
+        debug: Boolean,
+        preTranslate: Boolean,
+    ) {
         _savingSettings.value = true
         viewModelScope.launch {
-            runCatching { Repo.saveSettings(baseUrl, pageLimit, proxyImages, theme) }
+            runCatching { Repo.saveSettings(baseUrl, pageLimit, proxyImages, theme, debug, preTranslate) }
                 .onSuccess {
                     _settings.value = it
                     _boardPage.value = 1

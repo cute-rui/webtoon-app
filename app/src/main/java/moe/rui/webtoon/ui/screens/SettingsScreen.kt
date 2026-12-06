@@ -34,7 +34,7 @@ import moe.rui.webtoon.core.RustBridge
 import moe.rui.webtoon.ui.WebtoonViewModel
 
 @Composable
-fun SettingsScreen(vm: WebtoonViewModel) {
+fun SettingsScreen(vm: WebtoonViewModel, onOpenDebug: () -> Unit = {}) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val health by vm.health.collectAsStateWithLifecycle()
     val saving by vm.savingSettings.collectAsStateWithLifecycle()
@@ -44,6 +44,8 @@ fun SettingsScreen(vm: WebtoonViewModel) {
     var pageLimit by remember(settings.pageLimit) { mutableStateOf(settings.pageLimit.toString()) }
     var proxyImages by remember(settings.proxyImages) { mutableStateOf(settings.proxyImages) }
     var theme by remember(settings.theme) { mutableStateOf(settings.theme) }
+    var debug by remember(settings.debug) { mutableStateOf(settings.debug) }
+    var preTranslate by remember(settings.preTranslate) { mutableStateOf(settings.preTranslate) }
 
     Column(
         modifier = Modifier
@@ -82,6 +84,37 @@ fun SettingsScreen(vm: WebtoonViewModel) {
             Switch(checked = proxyImages, onCheckedChange = { proxyImages = it })
         }
 
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("预翻译")
+                Text(
+                    text = "打开阅读页就让后端把这集译完，不等你开「译注」",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = preTranslate, onCheckedChange = { preTranslate = it })
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("调试模式")
+                Text(
+                    text = "记下每次请求的方法、地址、耗时和错误原文，可在下方直接查看",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = debug, onCheckedChange = { debug = it })
+        }
+
+        if (debug || settings.debug) {
+            OutlinedButton(
+                onClick = onOpenDebug,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("查看调试日志") }
+        }
+
         Text("主题", style = MaterialTheme.typography.titleSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色").forEach { (key, label) ->
@@ -100,6 +133,8 @@ fun SettingsScreen(vm: WebtoonViewModel) {
                     pageLimit = pageLimit.toIntOrNull() ?: 24,
                     proxyImages = proxyImages,
                     theme = theme,
+                    debug = debug,
+                    preTranslate = preTranslate,
                 )
             },
             enabled = !saving,

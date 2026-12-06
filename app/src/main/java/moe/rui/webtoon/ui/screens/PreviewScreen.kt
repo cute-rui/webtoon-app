@@ -75,11 +75,29 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
     val realTitleId = data?.titleId?.takeIf { it > 0 } ?: titleId
 
     val tr by vm.translate.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val files by vm.epFiles.collectAsStateWithLifecycle()
+    val downloading by vm.downloading.collectAsStateWithLifecycle()
+    val downloadError by vm.downloadError.collectAsStateWithLifecycle()
     var trOn by rememberSaveable { mutableStateOf(false) }
+    /**
+     * 本页对「预翻译」的临时覆盖：null = 跟设置走。
+     * 用可空覆盖而不是布尔或运算，这样设置里开着时也能在这一页关掉。
+     */
+    var preTrOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val preTranslate = preTrOverride ?: settings.preTranslate
 
-    LaunchedEffect(realTitleId, no, trOn) {
-        if (trOn) vm.ensureTranslation(realTitleId, no) else vm.stopTranslation()
+    // 译注只是「显示」，预翻译是「先让后端译」。两个都想让后端干活
+    LaunchedEffect(realTitleId, no, trOn, preTranslate) {
+        if (trOn || preTranslate) vm.ensureTranslation(realTitleId, no) else vm.stopTranslation()
     }
+    LaunchedEffect(realTitleId, no) { vm.refreshEpisodeFiles(realTitleId, no) }
+
+    // 手机里存了图就用本地文件：离线也能读，翻页不再等网络
+    val localImages = files.files.map { if (it.startsWith("file://")) it else "file://" + it }
+    val useLocal = localImages.isNotEmpty()
+    /** 本地图与远端图地址不同，译文只能按页序号对齐 */
+    val byIndex = localDir != null || useLocal
 
     // 沉浸阅读：往下滑收起顶栏/底栏，往上滑恢复；离开这一页一定恢复
     val setBars = LocalImmersiveBars.current
@@ -118,18 +136,40 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
                     onClick = { trOn = !trOn },
                     label = { Text(if (trOn) "译注：开" else "译注：关") },
                 )
+                FilterChip(
+                    selected = preTranslate,
+                    onClick = { preTrOverride = !preTranslate },
+                    label = { Text(if (preTranslate) "预翻译：开" else "预翻译：关") },
+                )
+                FilterChip(
+                    selected = useLocal,
+                    enabled = !downloading && !useLocal,
+                    onClick = { vm.downloadEpisode(realTitleId, no, localDir) },
+                    label = {
+                        Text(
+                            when {
+                                downloading -> "下载中…"
+                                useLocal -> "已存 ${localImages.size} 张"
+                                else -> "下载"
+                            }
+                        )
+                    },
+                )
                 Text(
                     text = when {
+                        downloadError != null -> "下载出错：${downloadError}"
                         tr.error != null -> "翻译出错：${tr.error}"
                         tr.status == "loading" -> "正在问后端要译文…"
                         tr.active -> tr.detail.ifBlank {
                             "后端翻译中 ${tr.translated}/${tr.total} 页 · 第 ${(tr.translated / tr.windowSize.coerceAtLeast(1)) + 1} 窗"
                         }
                         tr.total > 0 -> "已译 ${tr.translated}/${tr.total} 页"
-                        else -> "点一下让后端翻译这一集"
+                        useLocal -> "已存本地 ${localImages.size} 张 · 离线可读"
+                        else -> "点「预翻译」让后端先译，或开「译注」边读边译"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (tr.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (downloadError != null || tr.error != null) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -149,10 +189,10 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
             )
             else -> LazyColumn(modifier = body, state = listState) {
                 items(count = data.images.size) { index ->
-                    val url = data.images[index]
-                    // 本地阅读的图片地址和后端记录的远端地址不同：本地按「页序号」对齐
-                    val pageTr = if (localDir != null) tr.pageList.getOrNull(index)?.page else tr.pages[url]
-                    val pageReady = if (localDir != null) tr.pageList.getOrNull(index)?.translated == true else tr.pages.containsKey(url)
+                    val url = if (useLocal) localImages.getOrNull(index) ?: data.images[index] else data.images[index]
+                    // 本地图（本地库 / 已下载）的地址和远端地址不同，译文只能按「页序号」对齐
+                    val pageTr = if (byIndex) tr.pageList.getOrNull(index)?.page else tr.pages[url]
+                    val pageReady = if (byIndex) tr.pageList.getOrNull(index)?.translated == true else tr.pages.containsKey(url)
                     Box(modifier = Modifier.fillMaxWidth()) {
                         AsyncImage(
                             model = url,
