@@ -291,6 +291,37 @@ pub fn library_episode(base: &str, dir: &str, no: i64) -> Result<LocalEpisodeDto
     Ok(dto)
 }
 
+// ---------------------------------------------------------------- 后端设置（面板那一套）
+
+/// 读后端设置原文。字段比 App 关心的多（WebDAV、限速、worker 数…），回写时要整份
+pub fn backend_settings_raw(base: &str) -> Result<Value, String> {
+    get_json(base, "/api/settings", &[])
+}
+
+/// App 关心的那几项（识图 / 预翻译 / 审校 / 翻译）
+pub fn backend_settings(base: &str) -> Result<BackendSettingsDto, String> {
+    let raw = backend_settings_raw(base)?;
+    serde_json::from_value(raw).map_err(|e| format!("后端设置解析失败：{e}"))
+}
+
+/// 只把 patch 里出现的键盖回后端设置。
+///
+/// 后端 POST /api/settings 收的是整份 Settings（少一个 outputDir 就 400），
+/// 所以必须先读、再按键覆盖、再整份写回。App 没显示的字段一个都不动。
+pub fn backend_settings_patch(base: &str, patch: &Value) -> Result<BackendSettingsDto, String> {
+    let mut cur = backend_settings_raw(base)?;
+    let Some(obj) = cur.as_object_mut() else {
+        return Err("后端设置不是 JSON 对象".to_string());
+    };
+    if let Some(p) = patch.as_object() {
+        for (k, v) in p {
+            obj.insert(k.clone(), v.clone());
+        }
+    }
+    let saved = post_json(base, "/api/settings", &cur)?;
+    serde_json::from_value(saved).map_err(|e| format!("后端返回的设置解析失败：{e}"))
+}
+
 // ---------------------------------------------------------------- 离线下载这一集
 
 fn episode_dir(files_dir: &str, title_id: i64, no: i64) -> PathBuf {

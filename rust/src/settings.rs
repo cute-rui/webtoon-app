@@ -22,9 +22,18 @@ pub struct Settings {
     pub theme: String,
     /// 调试模式：在设置页直接看最近的请求/错误（Rust 侧环形缓冲）
     pub debug: bool,
-    /// 预翻译：打开阅读页就自动让后端把这集译完，不等用户开「译注」
+    /// 预翻译：打开阅读页就自动让后端把这集译完，不等用户开「译注」。
+    /// 默认开 —— 打开一话就该看到中文，而不是先看到一个「点一下让后端翻译」的提示。
     pub pre_translate: bool,
+    /// 配置版本：加字段 / 改默认值时 +1，读配置时按它做一次性迁移。
+    /// 必须显式 serde(default)：结构体上是 #[serde(default)]，缺字段会填
+    /// Settings::default() 的值（已经是最新版本），等于永远不迁移。
+    #[serde(default)]
+    pub rev: i64,
 }
+
+/// 当前配置版本。改默认值时必须 +1，否则老用户的旧值会一直留着
+const SETTINGS_REV: i64 = 2;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -34,7 +43,8 @@ impl Default for Settings {
             proxy_images: true,
             theme: "system".to_string(),
             debug: false,
-            pre_translate: false,
+            pre_translate: true,
+            rev: SETTINGS_REV,
         }
     }
 }
@@ -49,10 +59,23 @@ impl Settings {
         if dir.as_os_str().is_empty() {
             return Self::default();
         }
-        std::fs::read_to_string(Self::path_in(dir))
+        let mut s = std::fs::read_to_string(Self::path_in(dir))
             .ok()
             .and_then(|raw| serde_json::from_str::<Settings>(&raw).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        s.migrate();
+        s
+    }
+
+    /// 老配置迁移（一次性，按 rev 判断）
+    ///
+    /// rev < 2 的版本里「预翻译」默认关，装完就一直是关的；现在默认开，
+    /// 老配置也跟着开一次 —— 想关的人自己关，不用去翻版本差异。
+    fn migrate(&mut self) {
+        if self.rev < SETTINGS_REV {
+            self.pre_translate = true;
+            self.rev = SETTINGS_REV;
+        }
     }
 
     pub fn save(&self, dir: &Path) -> Result<(), String> {
@@ -118,6 +141,9 @@ mod tests {
         assert!(s.proxy_images);
         assert_eq!(s.theme, "system");
         assert!(!s.debug);
+        // 打开阅读页就该看到中文，不该先看到「点一下让后端翻译」
+        assert!(s.pre_translate);
+        assert_eq!(s.rev, SETTINGS_REV);
         assert!(s.base_url.starts_with("http://"));
     }
 
@@ -145,14 +171,45 @@ mod tests {
             page_limit: 1000,
             proxy_images: false,
             theme: "neon".into(),
-            debug: false,
-            pre_translate: false,
+            ..Settings::default()
         };
         s.normalize();
         assert_eq!(s.base_url, "http://192.168.0.2:8787");
         assert_eq!(s.page_limit, 60);
         assert_eq!(s.theme, "system");
         assert!(!s.proxy_images);
+    }
+
+    /// 老版本写下的 false 会被迁移成 true，而不是永远关着
+    #[test]
+    fn old_settings_get_pre_translate_on() {
+        let dir = temp_dir("migrate");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            Settings::path_in(&dir),
+            br#"{"baseUrl":"http://10.0.0.9:8787","pageLimit":24,"proxyImages":true,"theme":"dark","preTranslate":false}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&dir);
+        assert!(s.pre_translate);
+        assert_eq!(s.rev, SETTINGS_REV);
+        // 其它设置不能被迁移顺手改掉
+        assert_eq!(s.theme, "dark");
+        assert_eq!(s.base_url, "http://10.0.0.9:8787");
+    }
+
+    /// 已经是新版本的 false 要尊重它（用户自己关的）
+    #[test]
+    fn explicit_off_stays_off() {
+        let dir = temp_dir("keepoff");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            Settings::path_in(&dir),
+            br#"{"theme":"light","preTranslate":false,"rev":2}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&dir);
+        assert!(!s.pre_translate);
     }
 
     #[test]

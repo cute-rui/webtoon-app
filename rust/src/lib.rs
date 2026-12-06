@@ -141,6 +141,16 @@ fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
                 limit,
             )?)?)
         }
+        "settings.remote.get" => {
+            let (base, _) = conn()?;
+            Ok(to_value(&api::backend_settings(&base)?)?)
+        }
+        "settings.remote.set" => {
+            let (base, _) = conn()?;
+            // 只发改过的键；Rust 侧读出整份再覆盖，后端要的是整份 Settings
+            let patch = args.get("patch").cloned().unwrap_or_else(|| json!({}));
+            Ok(to_value(&api::backend_settings_patch(&base, &patch)?)?)
+        }
         "debug.get" => Ok(to_value(&debuglog::snapshot_dto())?),
         "debug.clear" => {
             debuglog::clear();

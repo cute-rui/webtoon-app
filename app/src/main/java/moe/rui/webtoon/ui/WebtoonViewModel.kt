@@ -19,6 +19,7 @@ import androidx.core.content.FileProvider
 import moe.rui.webtoon.BuildConfig
 import moe.rui.webtoon.core.Repo
 import moe.rui.webtoon.data.BoardDto
+import moe.rui.webtoon.data.BackendSettingsDto
 import moe.rui.webtoon.data.CorpusDto
 import moe.rui.webtoon.data.DebugLogDto
 import moe.rui.webtoon.data.EpisodeFilesDto
@@ -143,6 +144,16 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
     private var dlTitleId: Long = 0L
     /** 阅读页当前那一集：下完顺手把 epFiles 换成本地图 */
     private var readerEpNo: Long = 0L
+
+    /** 后端设置（识图 / 预翻译 / 审校 / 翻译）：改完直接对后端生效，面板与 App 共用同一份 */
+    private val _backend = MutableStateFlow(UiState<BackendSettingsDto>())
+    val backend: StateFlow<UiState<BackendSettingsDto>> = _backend.asStateFlow()
+
+    private val _savingBackend = MutableStateFlow(false)
+    val savingBackend: StateFlow<Boolean> = _savingBackend.asStateFlow()
+
+    private val _backendMsg = MutableStateFlow<String?>(null)
+    val backendMsg: StateFlow<String?> = _backendMsg.asStateFlow()
 
     /** 调试日志（开关关着时 entries 为空） */
     private val _debugLog = MutableStateFlow(DebugLogDto())
@@ -499,6 +510,30 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
                 .onFailure { _bootError.value = it.message ?: "保存失败" }
             _savingSettings.value = false
         }
+    }
+
+    // ---------------------------------------------------------------- 后端设置
+
+    fun loadBackendSettings() = load(_backend) { Repo.backendSettings() }
+
+    /** 保存后端设置：成功后就地刷新本地这份，不必再拉一次 */
+    fun saveBackendSettings(next: BackendSettingsDto) {
+        if (_savingBackend.value) return
+        _savingBackend.value = true
+        _backendMsg.value = null
+        viewModelScope.launch {
+            runCatching { Repo.saveBackendSettings(next) }
+                .onSuccess {
+                    _backend.value = UiState(data = it)
+                    _backendMsg.value = "已保存，后端立刻按新设置跑"
+                }
+                .onFailure { _backendMsg.value = it.message ?: "保存失败" }
+            _savingBackend.value = false
+        }
+    }
+
+    fun clearBackendMsg() {
+        _backendMsg.value = null
     }
 
     fun testConnection() {

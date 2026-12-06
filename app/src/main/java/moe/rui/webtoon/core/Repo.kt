@@ -7,12 +7,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import moe.rui.webtoon.data.BoardDto
 import moe.rui.webtoon.data.CorpusDocDto
 import moe.rui.webtoon.data.CorpusDto
+import moe.rui.webtoon.data.BackendSettingsDto
 import moe.rui.webtoon.data.CorpusTitlesDto
 import moe.rui.webtoon.data.DebugLogDto
 import moe.rui.webtoon.data.EpisodeFilesDto
@@ -117,6 +119,19 @@ object Repo {
     suspend fun clearDebugLog(): DebugLogDto = parse(callRaw("debug.clear"))
 
     suspend fun health(): HealthDto = parse(callRaw("health"))
+
+    /** 后端设置：面板那一页里 App 也管的几项（识图 / 预翻译 / 审校 / 翻译） */
+    suspend fun backendSettings(): BackendSettingsDto = parse(callRaw("settings.remote.get"))
+
+    /**
+     * 提交后端设置。只发这份 DTO 里的键 ——
+     * 后端 POST /api/settings 要整份 Settings，Rust 侧先读整份再按键覆盖，
+     * App 没显示的字段（WebDAV、限速…）不会被清空。
+     */
+    suspend fun saveBackendSettings(next: BackendSettingsDto): BackendSettingsDto =
+        parse(callRaw("settings.remote.set", buildJsonObject {
+            put("patch", json.encodeToJsonElement(next))
+        }))
 
     suspend fun board(tab: String = "ranking", page: Int = 1, limit: Int = 24): BoardDto =
         parse(callRaw("board", buildJsonObject {

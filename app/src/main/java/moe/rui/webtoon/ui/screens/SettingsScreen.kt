@@ -20,6 +20,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -160,6 +161,9 @@ fun SettingsScreen(vm: WebtoonViewModel, onOpenDebug: () -> Unit = {}) {
             )
         }
 
+        // 后端识图 / 审校 / 翻译：面板那一页里跟看漫画有关的那几项
+        BackendSettingsSection(vm)
+
         Spacer(Modifier.height(8.dp))
         HorizontalDivider()
         Text("更新", style = MaterialTheme.typography.titleMedium)
@@ -241,5 +245,220 @@ fun SettingsScreen(vm: WebtoonViewModel, onOpenDebug: () -> Unit = {}) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/**
+ * 后端设置：把面板「设置」里跟看漫画直接相关的那几项搬过来。
+ *
+ * 面板那一页还有 WebDAV、限速、worker 数等等 —— 那些属于折腾后端的人，手机上不摆。
+ * 这里改完立刻对后端生效，面板刷新后看到的是同一份值（同一个 config/settings.json）。
+ */
+@Composable
+private fun BackendSettingsSection(vm: WebtoonViewModel) {
+    val state by vm.backend.collectAsStateWithLifecycle()
+    val saving by vm.savingBackend.collectAsStateWithLifecycle()
+    val msg by vm.backendMsg.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) { vm.loadBackendSettings() }
+
+    val data = state.data
+    // 编辑用的草稿：data 换了就重置（保存成功后会拿到后端回的新值）
+    var draft by remember(data) { mutableStateOf(data) }
+    val d = draft
+    // 非空视图：下面的控件一律读它，省得每处都写 d!!
+    val cfg = d ?: moe.rui.webtoon.data.BackendSettingsDto()
+
+    Spacer(Modifier.height(8.dp))
+    HorizontalDivider()
+    Text("后端识图与翻译", style = MaterialTheme.typography.titleMedium)
+    Text(
+        text = "和面板「设置」是同一份后端配置：这里改完，面板那边也是新值",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    when {
+        state.loading && d == null -> Text("读取后端设置…", style = MaterialTheme.typography.bodySmall)
+        state.error != null && d == null -> {
+            Text(
+                text = state.error ?: "读取失败",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            OutlinedButton(
+                onClick = { vm.loadBackendSettings() },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("重试") }
+        }
+        d == null -> Unit
+        else -> {
+            // ---- 识图 ----
+            SwitchRow(
+                title = "图内识图",
+                desc = "关掉则预览页不识别气泡文字（也不产生费用）",
+                checked = cfg.ocr,
+                onChange = { draft = cfg.copy(ocr = it) },
+            )
+            SwitchRow(
+                title = "面板自动预翻译",
+                desc = "面板打开预览就整话译完；App 阅读页用上面那颗「预翻译」",
+                checked = cfg.preTranslate,
+                onChange = { draft = cfg.copy(preTranslate = it) },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = cfg.ocrMaxImages.toString(),
+                    onValueChange = { v ->
+                        v.filter { it.isDigit() }.take(2).toIntOrNull()
+                            ?.let { draft = cfg.copy(ocrMaxImages = it.coerceIn(1, 50)) }
+                    },
+                    label = { Text("每窗张数") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = cfg.ocrConcurrency.toString(),
+                    onValueChange = { v ->
+                        v.filter { it.isDigit() }.take(2).toIntOrNull()
+                            ?.let { draft = cfg.copy(ocrConcurrency = it.coerceIn(1, 16)) }
+                    },
+                    label = { Text("取图并发") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Text(
+                text = "每窗张数按「一次往返 8 张」成批提交，24 = 3 批；取图并发只控从站点拉原图",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = cfg.ocrVisionModel,
+                onValueChange = { draft = cfg.copy(ocrVisionModel = it) },
+                label = { Text("识图模型（provider/model）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            // ---- 审校 ----
+            SwitchRow(
+                title = "每窗审校",
+                desc = "一窗识完先让推理模型判对错，过了才撤遮罩",
+                checked = cfg.review,
+                onChange = { draft = cfg.copy(review = it) },
+            )
+            if (cfg.review) {
+                SwitchRow(
+                    title = "审校时联网查证",
+                    desc = "让模型搜作品名/人名写法（更准，也慢一点、贵一点）",
+                    checked = cfg.reviewWeb,
+                    onChange = { draft = cfg.copy(reviewWeb = it) },
+                )
+                SwitchRow(
+                    title = "审校回写术语表",
+                    desc = "判定的译法写进这部作品的术语表，后续窗口沿用",
+                    checked = cfg.reviewGlossary,
+                    onChange = { draft = cfg.copy(reviewGlossary = it) },
+                )
+                Text("审校强度", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // 后端是自由字符串：面板给 high/none，环境变量可能塞 max
+                    val efforts = listOf("none", "low", "medium", "high").let {
+                        if (cfg.reviewEffort.isNotBlank() && cfg.reviewEffort !in it) it + cfg.reviewEffort else it
+                    }
+                    efforts.forEach { key ->
+                        FilterChip(
+                            selected = cfg.reviewEffort == key,
+                            onClick = { draft = cfg.copy(reviewEffort = key) },
+                            label = { Text(key) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = cfg.reviewModel,
+                    onValueChange = { draft = cfg.copy(reviewModel = it) },
+                    label = { Text("审校模型（provider/model）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            // ---- 文本翻译 ----
+            SwitchRow(
+                title = "标题/简介自动翻译",
+                desc = "作品名、简介、集标题也走翻译",
+                checked = cfg.translate,
+                onChange = { draft = cfg.copy(translate = it) },
+            )
+            if (cfg.translate) {
+                Text("翻译来源", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("auto" to "auto", "magpie" to "模型", "google" to "机翻").forEach { (key, label) ->
+                        FilterChip(
+                            selected = cfg.translateProvider == key,
+                            onClick = { draft = cfg.copy(translateProvider = key) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = cfg.translateModel,
+                    onValueChange = { draft = cfg.copy(translateModel = it) },
+                    label = { Text("翻译模型（provider/model）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            OutlinedTextField(
+                value = cfg.magpieUrl,
+                onValueChange = { draft = cfg.copy(magpieUrl = it) },
+                label = { Text("模型网关 magpie") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                supportingText = { Text("识图与模型翻译都走它；留空则图内识图直接报错") },
+            )
+
+            Button(
+                onClick = {
+                    // 只提交这一屏的键：Rust 侧读出整份设置再覆盖，WebDAV/限速等不受影响
+                    vm.saveBackendSettings(cfg)
+                },
+                enabled = !saving,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (saving) "保存中…" else "保存后端设置") }
+
+            msg?.let { text ->
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (text.startsWith("已保存")) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+/** 一行开关：左边标题 + 说明，右边 Switch */
+@Composable
+private fun SwitchRow(
+    title: String,
+    desc: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title)
+            Text(
+                text = desc,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }

@@ -15,8 +15,43 @@ data class SettingsDto(
     val theme: String = "system",
     /** 调试模式：记下每次请求的方法/地址/耗时/错误，设置页里直接看 */
     val debug: Boolean = false,
-    /** 预翻译：打开阅读页就自动让后端把这集译完，不必先开「译注」 */
-    val preTranslate: Boolean = false,
+    /** 预翻译：打开阅读页就自动让后端把这集译完，不必先开「译注」。默认开 */
+    val preTranslate: Boolean = true,
+)
+
+/**
+ * 后端（面板）设置里 App 也管的那几项。
+ *
+ * 面板那一页有十几项（WebDAV、限速、worker 数…），App 只搬「看漫画时会调」的这些；
+ * 回写时由 Rust 读出整份设置再覆盖这几个键，没显示的字段不会被清掉。
+ */
+@Serializable
+data class BackendSettingsDto(
+    /** 图内识图总开关 */
+    val ocr: Boolean = true,
+    /** 识图模型（magpie 上的 provider/model） */
+    val ocrVisionModel: String = "",
+    /** 一个窗口最多几张 */
+    val ocrMaxImages: Int = 24,
+    /** 取图并发 */
+    val ocrConcurrency: Int = 6,
+    /** 预翻译：打开预览就让后端把整话译完 */
+    val preTranslate: Boolean = true,
+    /** 每窗审校 */
+    val review: Boolean = true,
+    val reviewModel: String = "",
+    /** none / low / medium / high / max */
+    val reviewEffort: String = "high",
+    val reviewWeb: Boolean = true,
+    val reviewGlossary: Boolean = true,
+    val reviewMaxRounds: Int = 3,
+    /** 文本翻译开关 */
+    val translate: Boolean = true,
+    /** auto / magpie / google */
+    val translateProvider: String = "auto",
+    val translateModel: String = "",
+    /** magpie 网关地址 */
+    val magpieUrl: String = "",
 )
 
 /** 手机本地的离线图片：files 按页序号排好，可直接喂给 Coil */

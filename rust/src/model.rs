@@ -965,6 +965,63 @@ pub struct EpisodeFilesDto {
     pub total: i64,
 }
 
+/// 后端（面板）设置里 App 也要管的那几项。
+///
+/// 后端 POST /api/settings 要整份 Settings，少字段直接 400；所以 App 只发这里这几项，
+/// 由 Rust 侧读出整份、按键覆盖后再写回。没列在这儿的字段（WebDAV、限速、worker 数…）
+/// 属于面板的活，App 一个字节都不碰。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BackendSettingsDto {
+    /// 图内识图总开关
+    pub ocr: bool,
+    /// 识图模型（magpie 上的 provider/model）
+    pub ocr_vision_model: String,
+    /// 一个窗口最多几张
+    pub ocr_max_images: i64,
+    /// 取图并发
+    pub ocr_concurrency: i64,
+    /// 预翻译：打开预览就让后端把整话译完
+    pub pre_translate: bool,
+    /// 每窗审校
+    pub review: bool,
+    pub review_model: String,
+    /// none / low / medium / high / max
+    pub review_effort: String,
+    pub review_web: bool,
+    pub review_glossary: bool,
+    pub review_max_rounds: i64,
+    /// 文本翻译开关
+    pub translate: bool,
+    /// auto / magpie / google
+    pub translate_provider: String,
+    pub translate_model: String,
+    /// magpie 网关地址
+    pub magpie_url: String,
+}
+
+impl Default for BackendSettingsDto {
+    fn default() -> Self {
+        Self {
+            ocr: true,
+            ocr_vision_model: String::new(),
+            ocr_max_images: 24,
+            ocr_concurrency: 6,
+            pre_translate: true,
+            review: true,
+            review_model: String::new(),
+            review_effort: "high".to_string(),
+            review_web: true,
+            review_glossary: true,
+            review_max_rounds: 3,
+            translate: true,
+            translate_provider: "auto".to_string(),
+            translate_model: String::new(),
+            magpie_url: String::new(),
+        }
+    }
+}
+
 /// 调试日志的一条记录
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -74,7 +74,9 @@ Kotlin 侧 `Repo.parse<T>()` 统一拆包，`!ok` 时抛 `RepoException(message)
 | --- | --- | --- |
 | `init` | `{filesDir, defaultBaseUrl}` | `{version, settings}` |
 | `settings.get` | `{}` | `SettingsDto` |
-| `settings.set` | `{baseUrl?, pageLimit?, proxyImages?, theme?}` | `SettingsDto` |
+| `settings.set` | `{baseUrl?, pageLimit?, proxyImages?, theme?, debug?, preTranslate?}` | `SettingsDto` |
+| `settings.remote.get` | `{}` | `BackendSettingsDto`（后端面板设置里 App 也管的几项：识图 / 预翻译 / 审校 / 翻译） |
+| `settings.remote.set` | `{patch}` | 同上（先读整份设置、只覆盖 patch 里的键再写回，WebDAV/限速等字段不会被清掉） |
 | `health` | `{}` | `{version, uptimeSecs, storage, baseUrl, remoteBase}` |
 | `board` | `{tab, page, limit}` | `{tab,page,limit,total,totalPages,items[]}` |
 | `search` | `{q, page}` | `{keyword,page,total,totalPages,items[]}` |
@@ -233,6 +235,15 @@ model 丢掉，表现就是「本地库能列出集数、能显示译文覆盖�
 「预翻译」与「译注」是两件事：前者让后端干活，后者只决定要不要画到图上。
 显示条件是 **两者的或**：开着预翻译就一定把译文画出来 —— 用户开它的目的就是
 「先译好我再看」，还要再点一次「译注」才显示等于白点。
+
+「预翻译」在 App 里**默认开**（配置 rev 2 起）：打开一话就该看到中文，而不是先看到
+「点一下让后端翻译」。老版本存下来的 `preTranslate:false` 会在读配置时迁移成 true；
+已经是 rev 2 的配置不动 —— 用户自己关掉的，不能被迁移又打开。
+
+设置页除了本地那几项，还有一节「后端识图与翻译」，读写的其实是后端面板的
+`config/settings.json`：识图开关/模型、每窗张数、取图并发、每窗审校（联网查证、回写术语表、
+强度、模型）、文本翻译来源与模型、magpie 网关。面板那一页剩下的 WebDAV、限速、worker 数
+手机上不摆 —— 那些属于折腾后端的人。
 
 本地库阅读时图片本来就在服务器磁盘上，那颗 chip 的文案是「存到手机」，
 说的是「把图拉到手机离线看」，不是「再下载一遍」。下载按 8 张一批走
