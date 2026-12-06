@@ -105,7 +105,7 @@ Kotlin 侧 `Repo.parse<T>()` 统一拆包，`!ok` 时抛 `RepoException(message)
 - 默认后端：`http://192.168.0.100:8787`（设置页可改，写进 `filesDir/webtoon-settings.json`）
 - 明文 HTTP：`AndroidManifest` 里 `usesCleartextTraffic="true"`，因为局域网后端一般没有证书
 - 图片代理：默认开（`proxyImages=true`）→ 封面/原图变成 `{base}/api/img?u=…`
-- 预翻译：默认关（`preTranslate=false`）；开了之后打开阅读页就让后端把这集译完，不必先点「译注」
+- 预翻译：默认开（`preTranslate=true`）；打开阅读页就让后端把这集译完，不必先点「译注」，也不用再点「预翻译」
 - 调试模式：默认关（`debug=false`）；开了之后 Rust 侧记下每次请求，设置页 →「查看调试日志」
 - 离线图片：`filesDir/episodes/<titleId>/<0001>/`，页序号即文件名（`0001.jpg`…），
   下载过的一集阅读时直接用 `file://` 本地图，不再走网络
