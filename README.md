@@ -78,7 +78,7 @@ Kotlin 侧 `Repo.parse<T>()` 统一拆包，`!ok` 时抛 `RepoException(message)
 | `health` | `{}` | `{version, uptimeSecs, storage, baseUrl, remoteBase}` |
 | `board` | `{tab, page, limit}` | `{tab,page,limit,total,totalPages,items[]}` |
 | `search` | `{q, page}` | `{keyword,page,total,totalPages,items[]}` |
-| `title` | `{titleId, page}` | 作品元信息 + 单集分页 |
+| `title` | `{titleId, page}` | 作品元信息 + 该页单集；返回的 `page` 以服务器为准（越界会变成最后一页） |
 | `episode` | `{titleId, no}` | `{access, accessText, subtitle, images[]}` |
 | `library` | `{}` | `{totalBytes,totalHuman,storage,items[]}`（每项多带 `pages` / `translated`：这部作品已知页数与已译页数，后端读缓存算，不联网） |
 | `library.episodes` | `{dir}` | `{dir,storage,episodes[]}`（每集多带 `no` / `pages` / `translated`：这一集的翻译覆盖） |
@@ -262,6 +262,27 @@ model 丢掉，表现就是「本地库能列出集数、能显示译文覆盖�
 中文贴在原气泡的位置（坐标来自后端，按显示宽度等比缩放），白底 + 细边 + 半粗体，
 和面板的 `.ocr-box` 一致；点一下那块变成韩文原文（浅黄底），再点回中文。
 异常巨大的框（高度超过页高 25%）直接不贴，避免一次误合并盖住半张画。
+
+## 5.4 详情页：分页 + 逐集下载
+
+详情页原来有两个硬伤，都是「看着像功能，其实没接上」：
+
+| 症状 | 根因 |
+| --- | --- |
+| 点「下一页」页码不前进 | 后端 `/api/title/:id` 把 `page` 写死成 1，压根没读查询串 —— 页码只是前端自己的状态 |
+| 详情页没有下载 | 只有进阅读页才能「存到手机」，想批量存一话得一个个点进去再退出来 |
+
+修完之后：
+
+- 后端按 `?page=` 拉对应页，并把**服务器实际返回的页码**回给前端（上游会把越界页码夹到最后一页，
+  直接回请求值会让「下一页」永远点不灰）；作品元信息缓存 120 秒，翻页只换单集列表，不重抓作品页；
+- 前端翻页保留旧列表，只在动作行转小圈，不再整屏闪白；翻完回到顶部，分页控件在列表上下各一份；
+- 每行一个下载胶囊：没下 / 排队 / 下载中 42/90 / 已存 / 重试；顶部一颗「补齐本页 N 集」；
+- **付费集不排队**：上游对这些集根本没有原图，排进去只会立刻报「没有可下载的图片」，
+  所以它们在行内直接标「付费」且不可点。
+
+下载队列在 ViewModel 里是一张 `Map<集号, DlState>` + 一条 FIFO：详情页和阅读页共用同一份状态，
+一次只下一集（按 8 张一批刷进度），换作品会清空队列与进度，避免集号撞车。
 
 ## 6. 已知边界
 

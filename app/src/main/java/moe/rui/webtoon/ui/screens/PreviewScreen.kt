@@ -60,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import moe.rui.webtoon.data.OcrPageDto
+import moe.rui.webtoon.ui.DlState
 import moe.rui.webtoon.ui.LocalImmersiveBars
 import moe.rui.webtoon.ui.WebtoonViewModel
 import moe.rui.webtoon.ui.components.EmptyPane
@@ -121,8 +122,9 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
     val tr by vm.translate.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val files by vm.epFiles.collectAsStateWithLifecycle()
-    val downloading by vm.downloading.collectAsStateWithLifecycle()
-    val downloadError by vm.downloadError.collectAsStateWithLifecycle()
+    // 下载进度与详情页同一张表：在这里下完，退回详情页看到的就是「已存 90 张」
+    val dlAll by vm.dl.collectAsStateWithLifecycle()
+    val dl = dlAll[no]
     var trOn by rememberSaveable { mutableStateOf(false) }
     /**
      * 本页对「预翻译」的临时覆盖：null = 跟设置走。
@@ -194,13 +196,13 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
                 preTranslate = preTranslate,
                 onTogglePre = { preTrOverride = !preTranslate },
                 fromLibrary = localDir != null,
-                downloading = downloading,
+                dl = dl,
                 saved = files.count,
                 total = files.total,
-                onDownload = { vm.downloadEpisode(realTitleId, no, localDir) },
+                onDownload = { vm.downloadEpisodes(realTitleId, listOf(no), localDir) },
                 onBackTop = { scope.launch { listState.animateScrollToItem(0) } },
                 status = when {
-                    downloadError != null -> "下载出错：$downloadError"
+                    dl?.error != null -> "下载出错：${dl?.error}"
                     tr.error != null -> "翻译出错：${tr.error}"
                     tr.status == "loading" -> "正在问后端要译文…"
                     tr.active -> tr.detail.ifBlank {
@@ -210,7 +212,7 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
                     hasLocal -> "已存 ${localPages.size} 张 · 离线可读"
                     else -> "开「预翻译」让后端先译，或开「译注」边读边译"
                 },
-                statusIsError = downloadError != null || tr.error != null,
+                statusIsError = dl?.error != null || tr.error != null,
             )
         }
         val body = Modifier.weight(1f)
@@ -312,7 +314,7 @@ private fun ReaderTools(
     preTranslate: Boolean,
     onTogglePre: () -> Unit,
     fromLibrary: Boolean,
-    downloading: Boolean,
+    dl: DlState?,
     saved: Int,
     total: Int,
     onDownload: () -> Unit,
@@ -335,16 +337,21 @@ private fun ReaderTools(
         ) {
             PvChip(text = if (trOn) "译注 开" else "译注 关", on = trOn, onClick = onToggleTr)
             PvChip(text = if (preTranslate) "预翻译 开" else "预翻译 关", on = preTranslate, onClick = onTogglePre)
+            // 状态以公共表为准，本地文件的张数兜底（刚进页面时表里还没有这一集）
+            val savedCount = maxOf(saved, dl?.saved ?: 0)
+            val totalCount = maxOf(total, dl?.total ?: 0)
             PvChip(
                 text = when {
-                    downloading -> if (total > 0) "下载中 $saved/$total" else "下载中 $saved"
-                    saved > 0 -> "已存 $saved 张"
+                    dl?.running == true ->
+                        if (totalCount > 0) "下载中 $savedCount/$totalCount" else "下载中 $savedCount"
+                    dl?.queued == true -> "排队中"
+                    savedCount > 0 -> "已存 $savedCount 张"
                     // 本地库的图本来就在服务器磁盘上：这一颗是「拉到手机」，不是「再下一次」
                     fromLibrary -> "存到手机"
                     else -> "下载"
                 },
-                on = saved > 0 && !downloading,
-                enabled = !downloading,
+                on = savedCount > 0 && dl?.running != true,
+                enabled = dl?.running != true && dl?.queued != true,
                 onClick = onDownload,
             )
             PvChip(text = "回到顶部", on = false, onClick = onBackTop)
