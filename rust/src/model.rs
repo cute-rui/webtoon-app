@@ -965,6 +965,12 @@ pub struct EpisodeTranslationDto {
     pub progress: Option<serde_json::Value>,
     #[serde(default)]
     pub pages: Vec<EpisodePageDto>,
+    /// 在补译全局队列里排第几（0 = 正在跑 / 已收工 / 没排队）
+    #[serde(default)]
+    pub queue_position: i64,
+    /// 队列总长度
+    #[serde(default)]
+    pub queue_length: i64,
 }
 
 impl EpisodeTranslationDto {

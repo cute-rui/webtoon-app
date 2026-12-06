@@ -203,6 +203,15 @@ fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
             let no = int_arg(args, "no").ok_or_else(|| "缺 no".to_string())?;
             Ok(to_value(&api::episode_translation(&base, id, no)?)?)
         }
+        "translate.start" => {
+            let (base, _) = conn()?;
+            let id = int_arg(args, "titleId").ok_or_else(|| "缺 titleId".to_string())?;
+            let nos = nums_arg(args, "nos");
+            if nos.is_empty() {
+                return Err("没有要翻译的集".to_string());
+            }
+            Ok(api::start_translate(&base, id, &nos)?)
+        }
         "translate.episode.start" => {
             let (base, _) = conn()?;
             let id = int_arg(args, "titleId").ok_or_else(|| "缺 titleId".to_string())?;

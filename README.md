@@ -88,7 +88,8 @@ Kotlin 侧 `Repo.parse<T>()` 统一拆包，`!ok` 时抛 `RepoException(message)
 | `download.start` | `{titleId, nos}` | `DownloadJobDto`（把这些集交给**后端**下载，落点是后端的本地库；`nos` 收数组或 `"1,2,3"`） |
 | `download.job` | `{id}` | `DownloadJobDto`（任务进度，`episodes[]` 带每集 张数/总张数） |
 | `download.cancel` | `{id}` | `{ok, id}`（已下的图留在库里） |
-| `library.check` | `{titleId}` | `{titleId, dir, episodes[{no,images,bytes}]}`（后端本地库里这部作品已入库哪几集，只扫磁盘不联网） |
+| `library.check` | `{titleId}` | `{titleId, dir, episodes[{no,images,bytes,local}]}`（后端本地库里这部作品可读哪几集；`images` 是总页数、`local` 是已落地页数。只读磁盘 + manifest） |
+| `translate.start` | `{titleId, nos}` | 后端补译任务（把这几个集交给后端的**全局队列**；返回里 `status` 可能是 `queued` + `queuePosition/queueLength`） |
 | `debug.get` | `{}` | `{enabled, entries[]}`（每次请求的方法/地址/耗时/错误原文，最新在前，最多 300 条） |
 | `debug.clear` | `{}` | 同上（清空后返回空列表） |
 | `jobs` | `{}` | `JobDto[]` |
@@ -316,7 +317,7 @@ model 丢掉，表现就是「本地库能列出集数、能显示译文覆盖�
 | 翻译 | 这一话后端一页中文都没有 |
 | 译 97/127 | 有部分中文，点了接着译 |
 | 翻译中 104/126 | 后端在跑，右边是「已出中文页数 / 总页数」 |
-| 排队 | 前面的还在跑（后端同一部作品只允许一个补译任务） |
+| 排队 | 后端全局一次只跑一个补译任务；后面的排着，胶囊上带位次（`排队 2/5`） |
 | 已译完 | 没活可干了 |
 | 重试 | 上一次失败了（读不到图 / 后端超时） |
 
@@ -324,9 +325,16 @@ model 丢掉，表现就是「本地库能列出集数、能显示译文覆盖�
 一话里常有几页纯图，104/126 + 22 页空白才是真的完成，拿「有中文的页数 = 总页数」判断会永远差几页。
 本地扫盘给不出 settled，所以进列表时会问一次每话状态（一话一个 GET，连着三次拿不到就停手）。
 
-进度轮询在 ViewModel 里：Map<集号, EpTrState> + 一条 FIFO，3 秒问一次，
-后端报 idle（排队没排上 / 别的集占着）就每 15 秒再踢一次开始；
-后端连图都取不到（pagesTotal 一直 0）会在 30 秒后标「后端取不到这一话的图」，不干等到保险丝。
+进度轮询在 ViewModel 里：Map<集号, EpTrState>，3 秒问一次。点几话就**一次**全部交给后端
+（`translate.start` 带全集号），后端把同作品的多次点击并成一条任务，前端只负责报状态：
+
+- `running` → 「翻译中 104/126」
+- `queued` → 「排队 2/5」（后端全局串行，位次来自 `queuePosition`）
+- `done` → 「已译完」（判据是 settled：已译 + 确认没字的页）
+- `idle` → 只剩「后端取不到这一话的图」这类真异常，连着三次读不到就停手
+
+以前是前端自己串行、被拒就隔 15 秒重踢一次 —— 后端一忙就成了两边打架，界面上满屏「重试」。
+现在「踢一脚」这件事没了：排队是后端的职责，前端报状态就够了。
 顶部有「不再等（N话）」—— 只停前端轮询，后端任务照跑。
 
 ## 5.6 下载的落点是后端的本地库

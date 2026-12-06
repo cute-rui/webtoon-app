@@ -44,9 +44,6 @@ private const val DL_MAX_ROUNDS = 900
 /** 本地库补译：每轮问一次进度（后端自己会跑，前端只是看着） */
 private const val TR_POLL_MS = 3_000L
 
-/** 没任务在跑就再踢一次开始（同作品只允许一个任务，踢不进去也不算错） */
-private const val TR_KICK_MS = 15_000L
-
 /** 保险丝：最多盯多少轮（3 秒一轮，约 25 分钟） */
 private const val TR_MAX_ROUNDS = 500
 
@@ -91,6 +88,10 @@ data class EpTrState(
     val settled: Int = 0,
     /** 这一话一共多少页（0 表示还不知道） */
     val total: Int = 0,
+    /** 在后端补译队列里排第几（0 = 正在跑 / 已收工 / 没排队） */
+    val queuePos: Int = 0,
+    /** 队列总长度 */
+    val queueLen: Int = 0,
     val error: String? = null,
 ) {
     /** 这一话没活可干了：按 settled 算，别把「确认没字的页」当成没译 */
@@ -558,9 +559,9 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 本地库里点某一话（或几话）补译。
      *
-     * 本地库的图在手机磁盘上、译文在后端缓存里，所以「翻译这一话」不需要阅读页：
-     * 只往后端扔一个触发，然后盯着这一话的页统计。后端按窗跑（默认 20 页一窗），
-     * 跑完一窗才会有中文落地，所以 chip 上显示的是「已出中文的页数 / 总页数」。
+     * 后端是全局一条队列：一次只跑一个任务，多部作品、几话都排着。所以这里不再
+     * 「一话一话地踢」—— 点几话就一次全交给后端，然后盯着每话的状态（排队第几 / 翻译中 / 已译完）。
+     * 之前是前端自己串行 + 被拒就隔 15 秒重试，后端一忙就满屏「重试」，那是打架，不是进度。
      */
     fun translateEpisodes(titleId: Long, nos: List<Long>) {
         val todo = nos.filter { it > 0 }.distinct()
@@ -629,8 +630,18 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
                 continue
             }
             fails = 0
+            // 进列表时后端可能正在跑 / 正排着队：状态照实写回，
+            // 否则离开再回来，正在跑的那一话会显示成「没动」的旧数字
             setEpTr(no) {
-                it.copy(done = d.pagesTranslated, total = d.pagesTotal, settled = d.pagesSettled)
+                it.copy(
+                    running = d.status == "running",
+                    queued = d.status == "queued",
+                    done = d.pagesTranslated,
+                    total = d.pagesTotal,
+                    settled = d.pagesSettled,
+                    queuePos = d.queuePosition,
+                    queueLen = d.queueLength,
+                )
             }
         }
     }
@@ -639,53 +650,84 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
         _libTr.update { m -> m + (no to f(m[no] ?: EpTrState())) }
     }
 
-    /** 队列工人：一话一话来，每 3 秒问一次进度 */
+    /** 队列工人：把攒下的几话一次交给后端，然后盯到每一话都有结果 */
     private suspend fun drainTranslate() {
         while (true) {
-            val task = trQueue.removeFirstOrNull() ?: break
-            val (tid, no) = task
-            setEpTr(no) { it.copy(queued = false, running = true, error = null) }
-
-            // 先踢一脚开始：后端会把这一话排进它的补译任务
-            runCatching { Repo.startEpisodeTranslation(tid, no) }
-            var lastKick = System.currentTimeMillis()
-            var round = 0
-            var finished = false
+            val batch = mutableListOf<Long>()
             while (true) {
-                delay(TR_POLL_MS)
-                round += 1
-                val out = runCatching { Repo.episodeTranslation(tid, no) }
+                val task = trQueue.removeFirstOrNull() ?: break
+                batch.add(task.second)
+            }
+            if (batch.isEmpty()) break
+            // 一次请求带全集号：后端会把同作品的多次点击并成一条任务
+            val enq = runCatching { Repo.startTranslate(libTrTitleId, batch) }
+            if (enq.isFailure) {
+                val msg = enq.exceptionOrNull()?.message ?: "后端不接受这个翻译任务"
+                batch.forEach { no -> setEpTr(no) { it.copy(queued = false, error = msg) } }
+                continue
+            }
+            pollTranslate(libTrTitleId, batch)
+        }
+    }
+
+    /**
+     * 盯到每一话都有结果。
+     *
+     * 后端给的状态只有四种：running（在跑）/ queued（排队中，带位置）/ done（收工）/ idle（闲着）。
+     * 这里再也不会「踢一脚」——排队是后端的事，前端只报状态。
+     */
+    private suspend fun pollTranslate(titleId: Long, nos: List<Long>) {
+        val pending = nos.toMutableSet()
+        var round = 0
+        var fails = 0
+        while (pending.isNotEmpty()) {
+            delay(TR_POLL_MS)
+            round += 1
+            for (no in pending.toList()) {
+                val out = runCatching { Repo.episodeTranslation(titleId, no) }
                 val d = out.getOrNull()
                 if (d == null) {
-                    setEpTr(no) { it.copy(running = false, error = out.exceptionOrNull()?.message ?: "读取进度失败") }
-                    break
+                    fails += 1
+                    if (fails >= 3) {
+                        pending.forEach { x ->
+                            setEpTr(x) {
+                                it.copy(running = false, queued = false, error = "读不到翻译进度（后端掉线？）")
+                            }
+                        }
+                        return
+                    }
+                    continue
                 }
+                fails = 0
                 setEpTr(no) {
-                    it.copy(done = d.pagesTranslated, total = d.pagesTotal, settled = d.pagesSettled)
+                    it.copy(
+                        running = d.status == "running",
+                        queued = d.status == "queued",
+                        done = d.pagesTranslated,
+                        settled = d.pagesSettled,
+                        total = d.pagesTotal,
+                        queuePos = d.queuePosition,
+                        queueLen = d.queueLength,
+                        error = null,
+                    )
                 }
-                if (d.status == "done") {
-                    finished = true
-                    break
+                // idle 只在真异常时出现（后端连原图都取不到，任务根本起不来）：
+                // 盯 10 轮还是这个状态就报出来，别让胶囊一直转圈转到保险丝
+                if (d.status == "idle" && d.pagesTotal == 0 && round >= 10) {
+                    setEpTr(no) { it.copy(running = false, queued = false, error = "后端取不到这一话的图") }
+                    pending.remove(no)
                 }
-                // 后端连这一话的图都取不到时任务永远起不来：别干等到保险丝
-                if (d.status != "running" && d.pagesTotal == 0 && round >= 10) {
-                    setEpTr(no) { it.copy(running = false, error = "后端取不到这一话的图") }
-                    break
-                }
-                // status 是 idle：说明没有任务在跑（别的集占着 / 排队没排上），隔一会再踢
-                if (d.status != "running" && System.currentTimeMillis() - lastKick > TR_KICK_MS) {
-                    lastKick = System.currentTimeMillis()
-                    runCatching { Repo.startEpisodeTranslation(tid, no) }
-                }
-                if (round >= TR_MAX_ROUNDS) {
-                    setEpTr(no) { it.copy(running = false, error = "等太久了，先停在这") }
-                    break
-                }
+                if (d.status == "done") pending.remove(no)
             }
-            setEpTr(no) { it.copy(running = false) }
-            // 译完一话：列表里的统计和各话状态都刷一遍
-            if (finished) reloadAfterTranslate()
+            if (round >= TR_MAX_ROUNDS) {
+                pending.forEach { x ->
+                    setEpTr(x) { it.copy(running = false, queued = false, error = "等太久了，先停在这") }
+                }
+                break
+            }
         }
+        // 收工后把列表统计与各话状态刷一遍（后端任务是一次跑多话，顺手推进了别的集）
+        reloadAfterTranslate()
     }
 
     fun refreshDebugLog() {
@@ -932,10 +974,11 @@ private fun moe.rui.webtoon.data.EpisodeTranslationDto.toState(active: Boolean, 
     // 不是本集就当没有（否则本集遮罩上会挂着别人那集的窗号），只留一句排队提示。
     val raw = progress
     val mine = raw != null && (raw.currentEpisode == 0L || raw.currentEpisode == ep)
-    val note = if (raw != null && !mine) {
-        "排队中 · 后端在翻第 ${raw.currentEpisode} 话"
-    } else {
-        ""
+    val note = when {
+        // 还没轮到本话（后端队列里排着）
+        queuePosition > 0 -> "排队中 · 第 $queuePosition 位（共 $queueLength 个任务）"
+        raw != null && !mine -> "排队中 · 后端在翻第 ${raw.currentEpisode} 话"
+        else -> ""
     }
     val p = if (mine) raw else null
     TranslateState(

@@ -135,7 +135,9 @@ private fun TranslateChip(
     val failed = !busy && st?.error != null
     val label = when {
         st?.running == true -> if (total > 0) "翻译中 ${done}/${total}" else "翻译中"
-        st?.queued == true -> "排队"
+        // 排队：后端全局一次只跑一个任务，位置说清楚，用户就不会以为卡住
+        st?.queued == true ->
+            if (st != null && st.queuePos > 0) "排队 ${st.queuePos}/${st.queueLen}" else "排队"
         failed -> "重试"
         allDone -> "已译完"
         done > 0 -> "译 ${done}/${total}"

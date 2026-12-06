@@ -199,6 +199,18 @@ object Repo {
             put("no", no)
         }))
 
+    /**
+     * 把这些集交给后端排队补译。
+     *
+     * 后端是全局一条队列：同一时刻只跑一个任务，几部作品、几集都排着。
+     * 一次带全集号，后端会把同作品的多次点击并成一条，不会排出重复任务。
+     */
+    suspend fun startTranslate(titleId: Long, nos: List<Long>): JsonElement =
+        parse(callRaw("translate.start", buildJsonObject {
+            put("titleId", titleId)
+            put("nos", nos.joinToString(","))
+        }))
+
     /** 让后端开始翻译这一集（已在跑就只是取进度）—— 前端只负责"点一下" */
     suspend fun startEpisodeTranslation(titleId: Long, no: Long): kotlinx.serialization.json.JsonElement =
         parse(callRaw("translate.episode.start", buildJsonObject {

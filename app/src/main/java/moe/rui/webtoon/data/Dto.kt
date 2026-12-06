@@ -365,6 +365,10 @@ data class EpisodeTranslationDto(
     val windows: List<List<Int>> = emptyList(),
     /** 后台补译任务的细粒度进度（没有任务时为 null） */
     val progress: TrProgressDto? = null,
+    /** 在全局补译队列里排第几（0 = 正在跑 / 已收工 / 没排队） */
+    val queuePosition: Int = 0,
+    /** 队列总长度 */
+    val queueLength: Int = 0,
     val pages: List<EpisodePageDto> = emptyList(),
 ) {
     fun pageMap(): Map<String, OcrPageDto> = pages

@@ -225,6 +225,22 @@ pub fn start_episode_translation(base: &str, title_id: i64, no: i64) -> Result<V
     )
 }
 
+/// 把这些集交给后端排队补译（后端全局一次只跑一个任务，多部作品也排着）。
+///
+/// 一次请求带全集号：后端把同作品的多次点击并成一条任务，
+/// 比分集逐个 POST 少一堆往返，也不会排出几条重复任务。
+pub fn start_translate(base: &str, title_id: i64, nos: &[i64]) -> Result<Value, String> {
+    post_json(
+        base,
+        "/api/translate/title",
+        &serde_json::json!({
+            "titleId": title_id,
+            "episodes": nos,
+            "onlyMissing": true,
+        }),
+    )
+}
+
 /// 本地库某部作品的单集列表（只保留有图片的集）
 pub fn library_episodes(base: &str, dir: &str) -> Result<LibraryEpisodesDto, String> {
     let raw = get_json(base, "/api/library/episodes", &[("dir", dir.to_string())])?;
@@ -703,6 +719,29 @@ mod tests {
     }
 
     /// 库里一部都没下过时后端回 dir=null、episodes=[]
+    /// 排队中的一集：status=queued + 队列位次要能过 DTO（App 的胶囊显示「排队 2/5」靠它）
+    #[test]
+    fn parses_queued_translation() {
+        let raw = serde_json::json!({
+            "titleId": 849862,
+            "no": 6,
+            "status": "queued",
+            "pagesTotal": 103,
+            "pagesTranslated": 0,
+            "pagesSettled": 0,
+            "windowSize": 24,
+            "windows": [[0, 1, 2]],
+            "queuePosition": 2,
+            "queueLength": 5,
+            "pages": []
+        });
+        let dto: EpisodeTranslationDto = serde_json::from_value(raw).expect("parse");
+        assert_eq!(dto.status, "queued");
+        assert_eq!(dto.queue_position, 2);
+        assert_eq!(dto.queue_length, 5);
+        assert_eq!(dto.pages_settled, 0);
+    }
+
     #[test]
     fn parses_empty_library_check() {
         let raw =
