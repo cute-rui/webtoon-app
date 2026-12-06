@@ -252,8 +252,10 @@ pub fn library_episodes(base: &str, dir: &str) -> Result<LibraryEpisodesDto, Str
             .unwrap_or(0);
         let pages = it.get("pages").and_then(|v| v.as_i64()).unwrap_or(0);
         let translated = it.get("translated").and_then(|v| v.as_i64()).unwrap_or(0);
+        let title_id = it.get("titleId").and_then(|v| v.as_i64()).unwrap_or(0);
         episodes.push(LibraryEpisodeDto {
             name,
+            title_id,
             no,
             images,
             pages,
@@ -331,7 +333,13 @@ fn ext_of(url: &str) -> String {
     }
 }
 
-fn files_dto(files_dir: &str, title_id: i64, no: i64, downloaded: i64) -> EpisodeFilesDto {
+fn files_dto(
+    files_dir: &str,
+    title_id: i64,
+    no: i64,
+    downloaded: i64,
+    total: i64,
+) -> EpisodeFilesDto {
     let dir = episode_dir(files_dir, title_id, no);
     let files = scan_images(&dir);
     let bytes = files
@@ -348,12 +356,15 @@ fn files_dto(files_dir: &str, title_id: i64, no: i64, downloaded: i64) -> Episod
             .collect(),
         bytes,
         downloaded,
+        total,
     }
 }
 
-/// 这一集已经存在手机里的图片（按页序号排好），没有就返回空列表
+/// 这一集已经存在手机里的图片（按页序号排好），没有就返回空列表。
+///
+/// 这里不联网，所以不知道这一集一共多少张，total 填 0；要看进度就得走 download。
 pub fn episode_files(files_dir: &str, title_id: i64, no: i64) -> Result<EpisodeFilesDto, String> {
-    Ok(files_dto(files_dir, title_id, no, 0))
+    Ok(files_dto(files_dir, title_id, no, 0, 0))
 }
 
 /// 这一集的原图地址：给了本地目录就走 /api/library/episode，否则走站点那一集的接口
@@ -397,15 +408,22 @@ pub fn download_episode(
     title_id: i64,
     no: i64,
     dir: Option<&str>,
+    limit: Option<usize>,
 ) -> Result<EpisodeFilesDto, String> {
     let urls = episode_image_urls(base, title_id, no, dir)?;
     if urls.is_empty() {
         return Err("这一集没有可下载的图片".to_string());
     }
+    let total = urls.len() as i64;
     let out_dir = episode_dir(files_dir, title_id, no);
     std::fs::create_dir_all(&out_dir).map_err(|e| format!("建目录失败：{e}"))?;
+    // 一批最多下几张：App 靠它把一集 100 张拆成若干批，中间能刷进度
+    let cap = limit.unwrap_or(usize::MAX).max(1);
     let mut downloaded = 0i64;
     for (i, url) in urls.iter().enumerate() {
+        if downloaded as usize >= cap {
+            break;
+        }
         let path = out_dir.join(format!("{:04}.{}", i + 1, ext_of(url)));
         if let Ok(meta) = std::fs::metadata(&path) {
             if meta.len() > 0 {
@@ -449,7 +467,7 @@ pub fn download_episode(
             }
         }
     }
-    Ok(files_dto(files_dir, title_id, no, downloaded))
+    Ok(files_dto(files_dir, title_id, no, downloaded, total))
 }
 
 /// 版本号比较：`1.10.0` > `1.9.9`，忽略前导 v；非数字段按 0 处理
@@ -704,13 +722,15 @@ mod tests {
         std::fs::write(ep.join("0002.jpg"), b"bb").unwrap();
         std::fs::write(ep.join("0001.png"), b"a").unwrap();
         std::fs::write(ep.join("notes.txt"), b"x").unwrap();
-        let dto = files_dto(&files_dir, 42, 3, 0);
+        let dto = files_dto(&files_dir, 42, 3, 0, 0);
         assert_eq!(dto.count, 2);
         assert_eq!(dto.bytes, 3);
         assert!(dto.files[0].ends_with("0001.png"));
         assert!(dto.dir.contains("42"));
+        // total 是「这一集一共多少张」，只有下载时才填；离线扫盘给 0
+        assert_eq!(dto.total, 0);
         // 没下载过的集就是 0 张，不报错
-        assert_eq!(files_dto(&files_dir, 42, 99, 0).count, 0);
+        assert_eq!(files_dto(&files_dir, 42, 99, 0, 0).count, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

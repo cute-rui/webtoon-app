@@ -1,46 +1,90 @@
 package moe.rui.webtoon.ui.screens
 
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.Alignment
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import moe.rui.webtoon.ui.LocalImmersiveBars
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
+import moe.rui.webtoon.data.OcrPageDto
+import moe.rui.webtoon.ui.LocalImmersiveBars
 import moe.rui.webtoon.ui.WebtoonViewModel
 import moe.rui.webtoon.ui.components.EmptyPane
 import moe.rui.webtoon.ui.components.ErrorPane
 import moe.rui.webtoon.ui.components.LoadingPane
+
+/** 图片自身的加载状态。Coil 回调写进来，没写到的按「加载中」算。 */
+private enum class ImgState { Loading, Ok, Fail }
+
+/**
+ * 一页上盖什么。桌面端同样是这几种，不是一层黑糊上去：
+ *
+ * - [Loading]   图还没到：暗底 + 流动微光 + 顶部浮标（和桌面 `.pv-page.is-loading` 一致）
+ * - [LoadFail]  图挂了：暗红 + 浮标，高度收窄
+ * - [Reviewing] 这一窗识完了、审校还没回：蓝光遮到判定回来（不露未校准的字）
+ * - [NoText]    有图但没译文（纯图页 / 失败）：轻斜纹 + 角落角标，画面照样能读
+ * - [None]      还没轮到这一页：什么都不盖
+ */
+private enum class Overlay { None, Loading, LoadFail, Reviewing, NoText }
+
+private val GreenTint = Color(0xFF03C75A)
+private val RedTint = Color(0xFFFF5D5D)
+private val BlueTint = Color(0xFF93C5FD)
+private val TagBg = Color(0xE6040C08)
+private val TagText = Color(0xFFE6EDF6)
 
 /**
  * 长条漫画阅读：整话图片竖向无缝拼接（和面板的预览页同一套思路）。
@@ -101,15 +145,27 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
     }
     LaunchedEffect(realTitleId, no) { vm.refreshEpisodeFiles(realTitleId, no) }
 
-    // 手机里存了图就用本地文件：离线也能读，翻页不再等网络
-    val localImages = files.files.map { if (it.startsWith("file://")) it else "file://" + it }
-    val useLocal = localImages.isNotEmpty()
+    // 手机里存了就先用本地文件：离线也能读，翻页不再等网络。
+    // 按文件名里的页序号（0001.jpg）建索引，而不是拿列表下标顶 —— 中间缺一张时
+    // 下标会整体错位，图就和页序号对不上了。
+    val localPages: Map<Int, String> = remember(files) {
+        files.files.mapNotNull { path ->
+            val n = path.substringAfterLast('/').substringBefore('.').toIntOrNull()
+            if (n == null || n <= 0) null
+            else (n - 1) to (if (path.startsWith("file://")) path else "file://$path")
+        }.toMap()
+    }
+    val hasLocal = localPages.isNotEmpty()
     /** 本地图与远端图地址不同，译文只能按页序号对齐 */
-    val byIndex = localDir != null || useLocal
+    val byIndex = localDir != null || hasLocal
+
+    /** 每页图片自己的加载状态：遮罩分「图没到」和「图到了待译」两件事 */
+    val imgStates = remember(realTitleId, no) { mutableStateMapOf<Int, ImgState>() }
 
     // 沉浸阅读：往下滑收起顶栏/底栏，往上滑恢复；离开这一页一定恢复
     val setBars = LocalImmersiveBars.current
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     LaunchedEffect(listState) {
         var lastIndex = 0
         var lastOffset = 0
@@ -132,58 +188,30 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (data != null && data.access == "ok" && data.images.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                FilterChip(
-                    selected = trOn,
-                    onClick = { trOn = !trOn },
-                    label = { Text(if (trOn) "译注：开" else "译注：关") },
-                )
-                FilterChip(
-                    selected = preTranslate,
-                    onClick = { preTrOverride = !preTranslate },
-                    label = { Text(if (preTranslate) "预翻译：开" else "预翻译：关") },
-                )
-                FilterChip(
-                    selected = useLocal,
-                    enabled = !downloading && !useLocal,
-                    onClick = { vm.downloadEpisode(realTitleId, no, localDir) },
-                    label = {
-                        Text(
-                            when {
-                                downloading -> "下载中…"
-                                useLocal -> "已存 ${localImages.size} 张"
-                                // 本地库阅读的图本来就在服务器磁盘上，这里再点一次是
-                                // 「存到手机」，不是「再下载一遍」，文案必须说清楚
-                                localDir != null -> "存到手机"
-                                else -> "下载"
-                            }
-                        )
-                    },
-                )
-                Text(
-                    text = when {
-                        downloadError != null -> "下载出错：${downloadError}"
-                        tr.error != null -> "翻译出错：${tr.error}"
-                        tr.status == "loading" -> "正在问后端要译文…"
-                        tr.active -> tr.detail.ifBlank {
-                            "后端翻译中 ${tr.translated}/${tr.total} 页 · 第 ${(tr.translated / tr.windowSize.coerceAtLeast(1)) + 1} 窗"
-                        }
-                        tr.total > 0 -> "已译 ${tr.translated}/${tr.total} 页"
-                        useLocal -> "已存本地 ${localImages.size} 张 · 离线可读"
-                        else -> "点「预翻译」让后端先译，或开「译注」边读边译"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (downloadError != null || tr.error != null) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            ReaderTools(
+                trOn = trOn,
+                onToggleTr = { trOn = !trOn },
+                preTranslate = preTranslate,
+                onTogglePre = { preTrOverride = !preTranslate },
+                fromLibrary = localDir != null,
+                downloading = downloading,
+                saved = files.count,
+                total = files.total,
+                onDownload = { vm.downloadEpisode(realTitleId, no, localDir) },
+                onBackTop = { scope.launch { listState.animateScrollToItem(0) } },
+                status = when {
+                    downloadError != null -> "下载出错：$downloadError"
+                    tr.error != null -> "翻译出错：${tr.error}"
+                    tr.status == "loading" -> "正在问后端要译文…"
+                    tr.active -> tr.detail.ifBlank {
+                        "后端翻译中 ${tr.translated}/${tr.total} 页 · 第 ${(tr.translated / tr.windowSize.coerceAtLeast(1)) + 1} 窗"
+                    }
+                    tr.total > 0 -> "已译 ${tr.translated}/${tr.total} 页"
+                    hasLocal -> "已存 ${localPages.size} 张 · 离线可读"
+                    else -> "开「预翻译」让后端先译，或开「译注」边读边译"
+                },
+                statusIsError = downloadError != null || tr.error != null,
+            )
         }
         val body = Modifier.weight(1f)
         when {
@@ -200,61 +228,57 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
             )
             else -> LazyColumn(modifier = body, state = listState) {
                 items(count = data.images.size) { index ->
-                    val url = if (useLocal) localImages.getOrNull(index) ?: data.images[index] else data.images[index]
+                    val url = localPages[index] ?: data.images[index]
                     // 本地图（本地库 / 已下载）的地址和远端地址不同，译文只能按「页序号」对齐
                     val pageTr = if (byIndex) tr.pageList.getOrNull(index)?.page else tr.pages[url]
-                    val pageReady = if (byIndex) tr.pageList.getOrNull(index)?.translated == true else tr.pages.containsKey(url)
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        AsyncImage(
-                            model = url,
-                            contentDescription = "第 ${index + 1} 张",
-                            contentScale = ContentScale.FillWidth,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        // 窗口计划由后端给：第一窗从第一张未译图起、20 张连续未译页；
-                        // 这一页所在的窗全部有译文了，才渲染 + 撤遮罩。
-                        val allDone = tr.status == "done"
-                        val plan = tr.windows
-                        val win = plan.firstOrNull { it.contains(index) }
-                        // 这一页在第几窗 + 那一窗当前是「识图 12/20」还是「校准译文」
-                        val winNo = if (win != null) plan.indexOf(win) + 1 else 0
-                        val maskText = if (tr.queueNote.isNotBlank()) tr.queueNote else buildString {
-                            if (winNo > 0 && plan.size > 1) {
-                                append("第 ").append(winNo).append("/").append(plan.size).append(" 窗 · ")
-                            }
-                            when {
-                                winNo > 0 && winNo == tr.windowIndex && tr.phase == "review" -> append("校准译文…")
-                                winNo > 0 && winNo == tr.windowIndex && tr.phase == "ocr" ->
-                                    append("识图 ").append(tr.windowPagesDone).append("/").append(tr.windowPagesTotal)
-                                tr.phase == "retry" ->
-                                    append("补漏 ").append(tr.windowPagesDone).append("/").append(tr.windowPagesTotal)
-                                else -> append("等待识图…")
-                            }
-                        }
-                        // 「处理过」= 有缓存（空页也算）；translated 只表示有中文
-                        fun processedAt(i: Int): Boolean =
-                            tr.processedList.getOrNull(i) ?: tr.pages.containsKey(data.images.getOrNull(i))
-                        val winReady = when {
-                            allDone -> true
-                            win != null -> win.all { processedAt(it) }
-                            else -> pageReady
-                        }
-                        if (showText && pageTr != null && winReady) {
-                            OcrOverlay(page = pageTr)
-                        } else if (showText && tr.active && !winReady) {
-                            Box(
-                                modifier = Modifier
-                                    .matchParentSize()
-                                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.55f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                    Text(maskText, style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
+                    // 「没活可干」= 已译 或 确认空白；只有韩文的页必须继续算未完成
+                    fun processedAt(i: Int): Boolean =
+                        tr.processedList.getOrNull(i) ?: tr.pages.containsKey(data.images.getOrNull(i))
+
+                    // 窗口计划由后端给：第一窗从第一张未译图起，24 张连续未译页
+                    val plan = tr.windows
+                    val win = plan.firstOrNull { it.contains(index) }
+                    val inActiveWin = win != null && plan.indexOf(win) + 1 == tr.windowIndex
+                    val winReady = when {
+                        tr.status == "done" -> true
+                        win != null -> win.all { processedAt(it) }
+                        else -> processedAt(index)
                     }
+                    val img = imgStates[index] ?: ImgState.Loading
+                    // 桌面端同一套判定顺序：图没到 → 图挂了 → 待译 → 校准中 → 无译文 → 贴字
+                    val overlay = when {
+                        !showText -> Overlay.None
+                        img == ImgState.Fail -> Overlay.LoadFail
+                        img != ImgState.Ok -> Overlay.Loading
+                        winReady && pageTr != null -> Overlay.None
+                        winReady -> Overlay.NoText
+                        inActiveWin && tr.active && tr.phase == "review" -> Overlay.Reviewing
+                        else -> Overlay.None
+                    }
+                    val note = when {
+                        tr.queueNote.isNotBlank() -> tr.queueNote
+                        overlay == Overlay.Reviewing -> "译文校准中…"
+                        else -> "图片加载中…"
+                    }
+                    // 还没轮到 / 正在识图的页不压暗：只挂一枚角落角标，画面保持可读
+                    val cornerTag = when {
+                        !showText || winReady || img != ImgState.Ok -> null
+                        tr.phase == "retry" && tr.active ->
+                            "补漏 ${tr.windowPagesDone}/${tr.windowPagesTotal}"
+                        inActiveWin && tr.active ->
+                            "识别中 · ${tr.windowPagesDone}/${tr.windowPagesTotal}"
+                        inActiveWin && tr.status == "running" -> "识别中…"
+                        else -> null
+                    }
+                    ReaderPage(
+                        index = index,
+                        url = url,
+                        page = if (showText && overlay == Overlay.None && winReady) pageTr else null,
+                        overlay = overlay,
+                        note = note,
+                        cornerTag = cornerTag,
+                        onImg = { st -> imgStates[index] = st },
+                    )
                 }
             }
         }
@@ -274,15 +298,308 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
     }
 }
 
-/** 把后端给的译文按气泡坐标贴到图上（坐标是原图像素，按显示宽度等比缩放） */
+/**
+ * 阅读页工具栏：一排小胶囊，横向可滚。
+ *
+ * 之前是三个 Material FilterChip + 一段会自动收窄的说明文字，一行放不下 ——
+ * 第三个一看就是「下载」，但它被挤出了屏幕，用起来像根本没有这个功能。
+ * 现在改成紧凑胶囊 + 横向滚动：放得下就并排，放不下就滑，任何一项都不会消失。
+ */
 @Composable
-private fun OcrOverlay(page: moe.rui.webtoon.data.OcrPageDto) {
+private fun ReaderTools(
+    trOn: Boolean,
+    onToggleTr: () -> Unit,
+    preTranslate: Boolean,
+    onTogglePre: () -> Unit,
+    fromLibrary: Boolean,
+    downloading: Boolean,
+    saved: Int,
+    total: Int,
+    onDownload: () -> Unit,
+    onBackTop: () -> Unit,
+    status: String,
+    statusIsError: Boolean,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PvChip(text = if (trOn) "译注 开" else "译注 关", on = trOn, onClick = onToggleTr)
+            PvChip(text = if (preTranslate) "预翻译 开" else "预翻译 关", on = preTranslate, onClick = onTogglePre)
+            PvChip(
+                text = when {
+                    downloading -> if (total > 0) "下载中 $saved/$total" else "下载中 $saved"
+                    saved > 0 -> "已存 $saved 张"
+                    // 本地库的图本来就在服务器磁盘上：这一颗是「拉到手机」，不是「再下一次」
+                    fromLibrary -> "存到手机"
+                    else -> "下载"
+                },
+                on = saved > 0 && !downloading,
+                enabled = !downloading,
+                onClick = onDownload,
+            )
+            PvChip(text = "回到顶部", on = false, onClick = onBackTop)
+        }
+        Text(
+            text = status,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (statusIsError) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+/** 紧凑胶囊：比 Material FilterChip 矮一半、窄三分之一，形态贴近面板里的 ghost 按钮 */
+@Composable
+private fun PvChip(
+    text: String,
+    on: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val shape = RoundedCornerShape(999.dp)
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = if (enabled) tint else tint.copy(alpha = 0.35f),
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier
+            .clip(shape)
+            .background(
+                if (on) tint.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
+            )
+            .border(
+                1.dp,
+                if (on) tint.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                shape,
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 5.dp),
+    )
+}
+
+/**
+ * 一页：图片 + 四种覆盖之一。
+ *
+ * 图和字是两层：遮罩只在「图没到」「审校未回」时压暗，其余时候只给角落角标 ——
+ * 桌面端就是这么做的，画面不会被一块半透明黑糊住。
+ */
+@Composable
+private fun ReaderPage(
+    index: Int,
+    url: String,
+    page: OcrPageDto?,
+    overlay: Overlay,
+    note: String,
+    cornerTag: String?,
+    onImg: (ImgState) -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            // 图还没到时不知道高度：给个下限，避免整页塌成一条线（桌面端 min-height: 320px）
+            .then(
+                if (overlay == Overlay.Loading) Modifier.heightIn(min = 320.dp)
+                else if (overlay == Overlay.LoadFail) Modifier.heightIn(min = 140.dp)
+                else Modifier,
+            ),
+    ) {
+        AsyncImage(
+            model = url,
+            contentDescription = "第 ${index + 1} 张",
+            contentScale = ContentScale.FillWidth,
+            modifier = Modifier.fillMaxWidth(),
+            // 默认就是 Loading，只有成功/失败才需要记 —— 少一次组合期内的状态写入
+            onSuccess = { onImg(ImgState.Ok) },
+            onError = { onImg(ImgState.Fail) },
+        )
+        when (overlay) {
+            Overlay.Loading -> Scrim(
+                modifier = Modifier.matchParentSize(),
+                base = Color(0xFF090D12).copy(alpha = 0.62f),
+                sheen = Color.White,
+            ) {
+                Pill(text = note, tint = GreenTint)
+            }
+            Overlay.LoadFail -> Scrim(
+                modifier = Modifier.matchParentSize(),
+                base = Color(0xFF1A0808).copy(alpha = 0.72f),
+                sheen = null,
+            ) {
+                Pill(text = "图片加载失败", tint = RedTint, spinner = false)
+            }
+            Overlay.Reviewing -> Scrim(
+                modifier = Modifier.matchParentSize(),
+                base = Color(0xFF090D12).copy(alpha = 0.66f),
+                sheen = BlueTint,
+                sheenAlpha = 0.16f,
+            ) {
+                Pill(text = note, tint = BlueTint)
+            }
+            Overlay.NoText -> NoTextLayer(modifier = Modifier.matchParentSize(), failed = false)
+            Overlay.None -> if (page != null) OcrOverlay(page = page)
+        }
+        if (cornerTag != null) {
+            CornerTag(
+                text = cornerTag,
+                tint = GreenTint,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp),
+            )
+        }
+    }
+}
+
+/** 暗底 + 流动微光 + 顶部浮标（桌面端的 .pv-loading / .pv-review） */
+@Composable
+private fun Scrim(
+    modifier: Modifier,
+    base: Color,
+    sheen: Color?,
+    sheenAlpha: Float = 0.14f,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .background(base)
+            .then(if (sheen != null) Modifier.flowSheen(sheen, sheenAlpha) else Modifier)
+            .padding(top = 24.dp),
+        contentAlignment = Alignment.TopCenter,
+        content = content,
+    )
+}
+
+/** 45° 流动微光：一次扫描 1.5 秒，和面板的 pv-sheen 同节奏 */
+@Composable
+private fun Modifier.flowSheen(color: Color, alpha: Float): Modifier {
+    val transition = rememberInfiniteTransition(label = "sheen")
+    val f by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 1500, easing = LinearEasing)),
+        label = "sheenPhase",
+    )
+    return drawBehind {
+        val w = size.width.coerceAtLeast(1f)
+        val band = w * 0.42f
+        val cx = -band + (w + band * 2f) * f
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(Color.Transparent, color.copy(alpha = alpha), Color.Transparent),
+                startX = cx - band,
+                endX = cx + band,
+            ),
+        )
+    }
+}
+
+/** 浮标：深底 + 细边 + 转圈；滚动到这一页任意位置都看得见（贴在页顶） */
+@Composable
+private fun Pill(text: String, tint: Color, spinner: Boolean = true) {
+    Row(
+        modifier = Modifier
+            .shadow(6.dp, RoundedCornerShape(999.dp))
+            .background(TagBg, RoundedCornerShape(999.dp))
+            .border(1.dp, tint.copy(alpha = 0.42f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        if (spinner) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                color = tint,
+                strokeWidth = 2.4.dp,
+            )
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = TagText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 角落角标（识别中 / 补漏 n/m / 本页无译文） */
+@Composable
+private fun CornerTag(text: String, tint: Color, modifier: Modifier = Modifier) {
+    val failed = tint == RedTint
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = if (failed) Color(0xFFFFE0E0) else Color(0xFFDFF7E8),
+        maxLines = 1,
+        modifier = modifier
+            .background(TagBg, RoundedCornerShape(999.dp))
+            .border(1.dp, tint.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 9.dp, vertical = 2.dp),
+    )
+}
+
+/** 有图没译文：轻斜纹 + 右上角小角标，不挡画面（桌面端 .pv-page.no-tr） */
+@Composable
+private fun NoTextLayer(modifier: Modifier, failed: Boolean) {
+    val tint = if (failed) RedTint else GreenTint
+    Box(
+        modifier = modifier
+            .diagonalStripes(tint)
+            .padding(8.dp),
+        contentAlignment = Alignment.TopEnd,
+    ) {
+        CornerTag(text = if (failed) "译文失败" else "本页无译文", tint = tint)
+    }
+}
+
+/** 45° 斜纹：20dp 条纹 + 20dp 留白，边界再描一圈极淡的边 */
+private fun Modifier.diagonalStripes(tint: Color): Modifier = drawBehind {
+    val step = 40.dp.toPx()
+    val thickness = 14.dp.toPx()
+    val stripe = tint.copy(alpha = if (tint == RedTint) 0.06f else 0.035f)
+    var x = -size.height
+    while (x < size.width + size.height) {
+        drawLine(
+            color = stripe,
+            start = Offset(x, size.height),
+            end = Offset(x + size.height, 0f),
+            strokeWidth = thickness,
+        )
+        x += step
+    }
+    drawRect(color = tint.copy(alpha = 0.10f), style = Stroke(width = 1.dp.toPx()))
+}
+
+/**
+ * 把后端给的译文按气泡坐标贴到图上（坐标是原图像素，按显示宽度等比缩放）。
+ * 点一下气泡看韩文原文，再点回来 —— 和面板的 .ocr-box 一致。
+ */
+@Composable
+private fun OcrOverlay(page: OcrPageDto) {
     if (page.width <= 0 || page.blocks.isEmpty()) return
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val scale = maxWidth.value / page.width      // dp / px
+        val imgH = page.height.toFloat()
         page.blocks.forEach { b ->
             val cn = b.cn?.takeIf { it.isNotBlank() } ?: return@forEach
             if (b.w <= 0 || b.h <= 0) return@forEach
+            // 兜底：异常巨大的块（多半是排版误合并）不贴，免得盖住半张画
+            if (imgH > 0f && b.h / imgH > 0.25f) return@forEach
             // 中文通常比韩文长：字号随长度收一点，并且允许换行、框随文字长高
             var fs = (b.h * scale * 0.42f).coerceIn(9f, 20f)
             fs *= when {
@@ -292,18 +609,31 @@ private fun OcrOverlay(page: moe.rui.webtoon.data.OcrPageDto) {
                 else -> 1f
             }
             fs = fs.coerceAtLeast(8f)
-            Text(
-                text = cn,
-                fontSize = fs.sp,
-                lineHeight = (fs * 1.2f).sp,
-                color = androidx.compose.ui.graphics.Color(0xFF0B0F14),
-                softWrap = true,
+            var kr by remember(b.x, b.y, cn) { mutableStateOf(false) }
+            val shape = RoundedCornerShape(6.dp)
+            // 盒子至少和原气泡一样大、文字居中，和面板的 .ocr-box 一致（min-width + min-height + flex center）
+            Box(
                 modifier = Modifier
                     .offset(x = (b.x * scale).dp, y = (b.y * scale).dp)
                     .widthIn(min = (b.w * scale).dp, max = (b.w * scale * 1.9f).dp)
-                    .background(androidx.compose.ui.graphics.Color(0xF2FFFFFF), RoundedCornerShape(4.dp))
+                    .defaultMinSize(minHeight = (b.h * scale).dp)
+                    .shadow(4.dp, shape)
+                    .background(if (kr) Color(0xF5FFF6D6) else Color(0xEDFFFFFF), shape)
+                    .border(1.dp, Color(0x47000000), shape)
+                    .clickable { kr = !kr }
                     .padding(horizontal = 3.dp, vertical = 2.dp),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (kr) b.text.trim().ifBlank { cn } else cn,
+                    fontSize = fs.sp,
+                    lineHeight = (fs * 1.22f).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    color = if (kr) Color(0xFF2B2416) else Color(0xFF14181D),
+                    softWrap = true,
+                )
+            }
         }
     }
 }

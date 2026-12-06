@@ -921,6 +921,9 @@ pub struct LibraryEpisodeDto {
     /// 目录名，例如 0001_1화. 이 결혼 안 하겠습니다
     #[serde(default)]
     pub name: String,
+    /// 作品 ID（后端按目录名解析出来）；离线下载要拿它当目录名
+    #[serde(default)]
+    pub title_id: i64,
     /// 从目录名前 4 位解析出来的集号
     #[serde(default)]
     pub no: i64,
@@ -957,6 +960,9 @@ pub struct EpisodeFilesDto {
     /// 这次调用新下载的张数（0 = 之前就都在本地了）
     #[serde(default)]
     pub downloaded: i64,
+    /// 这一集一共多少张（下载时才知道；只查本地文件时为 0）
+    #[serde(default)]
+    pub total: i64,
 }
 
 /// 调试日志的一条记录

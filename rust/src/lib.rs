@@ -130,12 +130,15 @@ fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
             let no = int_arg(args, "no").ok_or_else(|| "缺 no".to_string())?;
             // 本地库阅读时传 titleDir，站点阅读时不传（走 /api/episode）
             let title_dir = str_arg(args, "titleDir").filter(|d| !d.trim().is_empty());
+            // limit：一批最多下几张，App 拆批调用来刷「已存 n/总数」
+            let limit = int_arg(args, "limit").and_then(|v| usize::try_from(v).ok());
             Ok(to_value(&api::download_episode(
                 &base,
                 &dir,
                 id,
                 no,
                 title_dir.as_deref(),
+                limit,
             )?)?)
         }
         "debug.get" => Ok(to_value(&debuglog::snapshot_dto())?),

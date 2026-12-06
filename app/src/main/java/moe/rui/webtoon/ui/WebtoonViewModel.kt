@@ -34,6 +34,12 @@ import moe.rui.webtoon.data.OcrPageDto
 import moe.rui.webtoon.data.TitleDto
 import moe.rui.webtoon.data.UpdateInfoDto
 
+/** 离线下载一批多少张：一次 8 张，回来就刷新「已存 n/总数」 */
+private const val DOWNLOAD_BATCH = 8
+
+/** 保险丝：最多循环多少批（一集 1000 张也就 125 批，够用） */
+private const val DOWNLOAD_MAX_ROUNDS = 400
+
 /** 三态：加载中 / 成功 / 失败。UI 只按这个渲染，不再各自造轮子。 */
 data class UiState<T>(
     val loading: Boolean = false,
@@ -307,8 +313,19 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
         _downloading.value = true
         _downloadError.value = null
         viewModelScope.launch {
-            runCatching { Repo.downloadEpisode(titleId, no, titleDir) }
-                .onSuccess { _epFiles.value = it }
+            // 拆批下载：一集一百来张，整段干等没有任何进度；每批回来刷一次「已存 n/总数」
+            runCatching {
+                var round = 0
+                while (true) {
+                    val d = Repo.downloadEpisode(titleId, no, titleDir, limit = DOWNLOAD_BATCH)
+                    _epFiles.value = d
+                    if (d.downloaded <= 0) break          // 剩下的之前就都在本地
+                    if (d.total > 0 && d.count >= d.total) break
+                    // 后端一直说「下了几张」但数量不涨的话，别无限转下去
+                    round += 1
+                    if (round > DOWNLOAD_MAX_ROUNDS) break
+                }
+            }
                 .onFailure { _downloadError.value = it.message ?: "下载失败" }
             _downloading.value = false
         }

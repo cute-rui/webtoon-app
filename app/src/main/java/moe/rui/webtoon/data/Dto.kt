@@ -28,6 +28,8 @@ data class EpisodeFilesDto(
     val bytes: Long = 0,
     /** 这次新下载的张数（0 = 之前就都在本地） */
     val downloaded: Int = 0,
+    /** 这一集一共多少张（下载时才知道；只查本地文件时为 0） */
+    val total: Int = 0,
 )
 
 /** 调试日志里的一条 */
@@ -273,6 +275,8 @@ data class EpisodeTranslationDto(
 @Serializable
 data class LibraryEpisodeDto(
     val name: String = "",
+    /** 作品 ID：离线下载要拿它当本地目录名 */
+    val titleId: Long = 0,
     val no: Long = 0,
     val images: Int = 0,
     /** 这一集已知原图页数 / 已译页数 */

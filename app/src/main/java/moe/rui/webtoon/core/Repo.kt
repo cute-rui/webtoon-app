@@ -102,10 +102,14 @@ object Repo {
         titleId: Long,
         no: Long,
         titleDir: String? = null,
+        limit: Int? = null,
     ): EpisodeFilesDto = parse(callRaw("episode.download", buildJsonObject {
         put("titleId", titleId)
         put("no", no)
         if (!titleDir.isNullOrBlank()) put("titleDir", titleDir)
+        // limit：这一批最多下几张。调用方拆批来刷「已存 n/总数」，
+        // 否则下一集 100 张的图只能干等两分钟，中间一点进度都没有
+        if (limit != null) put("limit", limit)
     }))
 
     suspend fun debugLog(): DebugLogDto = parse(callRaw("debug.get"))
