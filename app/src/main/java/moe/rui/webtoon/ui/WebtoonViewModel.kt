@@ -41,6 +41,15 @@ private const val DOWNLOAD_BATCH = 8
 /** 保险丝：最多循环多少批（一集 1000 张也就 125 批，够用） */
 private const val DOWNLOAD_MAX_ROUNDS = 400
 
+/** 本地库补译：每轮问一次进度（后端自己会跑，前端只是看着） */
+private const val TR_POLL_MS = 3_000L
+
+/** 没任务在跑就再踢一次开始（同作品只允许一个任务，踢不进去也不算错） */
+private const val TR_KICK_MS = 15_000L
+
+/** 保险丝：最多盯多少轮（3 秒一轮，约 25 分钟） */
+private const val TR_MAX_ROUNDS = 500
+
 /**
  * 一集的离线下载进度。详情页与阅读页共用这张表（key 是集号），
  * 否则同一个下载在两处各显示各的：详情页说「已存 90 张」，进阅读页又变成「下载」。
@@ -58,6 +67,31 @@ data class DlState(
 ) {
     /** 整集都在本地了 */
     val stored: Boolean get() = total > 0 && saved >= total
+}
+
+/**
+ * 本地库里某一话的补译进度。
+ *
+ * 后端同一部作品只允许一个补译任务，所以这里也是一条队列：点几话就排在后面，
+ * 一话收工了再问下一话。running/queued 是前端自己的排队状态，
+ * done/total 直接来自后端这一集的页统计。
+ */
+data class EpTrState(
+    /** 后端正在译这一话 */
+    val running: Boolean = false,
+    /** 在队列里等前面的收工 */
+    val queued: Boolean = false,
+    /** 已出中文的页数 */
+    val done: Int = 0,
+    /** 没活可干的页数（已译 + 后端确认没字的页）。97 译 + 30 页纯图也算法完成 */
+    val settled: Int = 0,
+    /** 这一话一共多少页（0 表示还不知道） */
+    val total: Int = 0,
+    val error: String? = null,
+) {
+    /** 这一话没活可干了：按 settled 算，别把「确认没字的页」当成没译 */
+    val finished: Boolean
+        get() = total > 0 && (if (settled > 0) settled else done) >= total
 }
 
 /** 排队中的一集：哪个作品、第几话、本地库目录（站点阅读传 null） */
@@ -144,6 +178,18 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
     private var dlTitleId: Long = 0L
     /** 阅读页当前那一集：下完顺手把 epFiles 换成本地图 */
     private var readerEpNo: Long = 0L
+
+    /** 本地库每话的补译进度（key 是集号，同一部作品共用一张表） */
+    private val _libTr = MutableStateFlow<Map<Long, EpTrState>>(emptyMap())
+    val libTr: StateFlow<Map<Long, EpTrState>> = _libTr.asStateFlow()
+
+    private val trQueue = ArrayDeque<Pair<Long, Long>>()   // (titleId, no)
+    private var trWorker: Job? = null
+    /** 表里这批进度属于哪部作品：换作品就清空，免得集号撞车 */
+    private var libTrTitleId: Long = 0L
+
+    /** 当前打开的是本地库哪个目录：译完一话要把它的单集列表重新拉一遍 */
+    private var libEpsDir: String = ""
 
     /** 后端设置（识图 / 预翻译 / 审校 / 翻译）：改完直接对后端生效，面板与 App 共用同一份 */
     private val _backend = MutableStateFlow(UiState<BackendSettingsDto>())
@@ -339,7 +385,10 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshLibrary() = load(_library) { Repo.library() }
 
     /** 点开本地库某部作品：拉它的单集列表 */
-    fun openLibraryDir(dir: String) = load(_libEps) { Repo.libraryEpisodes(dir) }
+    fun openLibraryDir(dir: String) {
+        libEpsDir = dir
+        load(_libEps) { Repo.libraryEpisodes(dir) }
+    }
 
     /** 打开本地某一集（图片走 /files/，不联站点） */
     fun openLocalEpisode(dir: String, no: Long) = load(_localEp) { Repo.libraryEpisode(dir, no) }
@@ -440,6 +489,141 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
             setDl(no) { it.copy(running = false) }
             // 正在读的就是这一集：直接把本地图换上，不用手动刷新
             if (no == readerEpNo && last != null) _epFiles.value = last!!
+        }
+    }
+
+    // ---------------------------------------------------------------- 本地库补译
+
+    /**
+     * 本地库里点某一话（或几话）补译。
+     *
+     * 本地库的图在手机磁盘上、译文在后端缓存里，所以「翻译这一话」不需要阅读页：
+     * 只往后端扔一个触发，然后盯着这一话的页统计。后端按窗跑（默认 20 页一窗），
+     * 跑完一窗才会有中文落地，所以 chip 上显示的是「已出中文的页数 / 总页数」。
+     */
+    fun translateEpisodes(titleId: Long, nos: List<Long>) {
+        val todo = nos.filter { it > 0 }.distinct()
+        if (titleId <= 0 || todo.isEmpty()) return
+        if (titleId != libTrTitleId) {
+            libTrTitleId = titleId
+            trQueue.clear()
+            _libTr.value = emptyMap()
+        }
+        todo.forEach { no ->
+            val cur = _libTr.value[no]
+            if (cur?.running == true || cur?.queued == true) return@forEach
+            setEpTr(no) { it.copy(queued = true, error = null) }
+            trQueue.addLast(titleId to no)
+        }
+        if (trWorker?.isActive != true) trWorker = viewModelScope.launch { drainTranslate() }
+    }
+
+    /**
+     * 不再盯着进度（后端任务照跑，只是前端不再轮询）。
+     * 后端一话要跑几分钟，退出按钮只该保证「界面不会被一直占着」。
+     */
+    fun stopWatchingTranslate() {
+        trQueue.clear()
+        trWorker?.cancel()
+        trWorker = null
+        _libTr.update { m -> m.mapValues { (_, v) -> v.copy(queued = false, running = false) } }
+    }
+
+    /**
+     * 打开单集列表时问一遍每话的现状。
+     *
+     * 本地库扫出来的 translated/pages 只说「有中文的页」，说不了「这些页本来就是纯图」，
+     * 所以拿它判断「已译完」会把 97/127 的一话一直显示成没译完。这里问后端各话的
+     * settled，一次几毫秒；连着失败就停手（后端不在线时别把列表拖成 14 次超时）。
+     */
+    fun refreshTranslateStates(titleId: Long, nos: List<Long>) {
+        val todo = nos.filter { it > 0 }.distinct()
+        if (titleId <= 0 || todo.isEmpty()) return
+        if (titleId != libTrTitleId) {
+            libTrTitleId = titleId
+            _libTr.value = emptyMap()
+        }
+        viewModelScope.launch { refreshStates(titleId, todo) }
+    }
+
+    /** 一话收工后重新扫列表，并把整部作品各话的状态拉一遍（后端可能顺手推进了别的集） */
+    private suspend fun refreshLibraryStates() {
+        val dto = runCatching { Repo.libraryEpisodes(libEpsDir) }.getOrNull() ?: return
+        _libEps.update { it.copy(data = dto) }
+        val tid = dto.episodes.firstOrNull()?.titleId ?: libTrTitleId
+        if (tid <= 0) return
+        refreshStates(tid, dto.episodes.map { it.no })
+    }
+
+    /** 批量问各话状态（一话一请求，连着三次拿不到就停手：后端掉线时别把列表拖成超时） */
+    private suspend fun refreshStates(titleId: Long, nos: List<Long>) {
+        var fails = 0
+        for (no in nos) {
+            val cur = _libTr.value[no]
+            if (cur?.running == true || cur?.queued == true) continue
+            val d = runCatching { Repo.episodeTranslation(titleId, no) }.getOrNull()
+            if (d == null) {
+                fails += 1
+                if (fails >= 3) break
+                continue
+            }
+            fails = 0
+            setEpTr(no) {
+                it.copy(done = d.pagesTranslated, total = d.pagesTotal, settled = d.pagesSettled)
+            }
+        }
+    }
+
+    private fun setEpTr(no: Long, f: (EpTrState) -> EpTrState) {
+        _libTr.update { m -> m + (no to f(m[no] ?: EpTrState())) }
+    }
+
+    /** 队列工人：一话一话来，每 3 秒问一次进度 */
+    private suspend fun drainTranslate() {
+        while (true) {
+            val task = trQueue.removeFirstOrNull() ?: break
+            val (tid, no) = task
+            setEpTr(no) { it.copy(queued = false, running = true, error = null) }
+
+            // 先踢一脚开始：后端会把这一话排进它的补译任务
+            runCatching { Repo.startEpisodeTranslation(tid, no) }
+            var lastKick = System.currentTimeMillis()
+            var round = 0
+            var finished = false
+            while (true) {
+                delay(TR_POLL_MS)
+                round += 1
+                val out = runCatching { Repo.episodeTranslation(tid, no) }
+                val d = out.getOrNull()
+                if (d == null) {
+                    setEpTr(no) { it.copy(running = false, error = out.exceptionOrNull()?.message ?: "读取进度失败") }
+                    break
+                }
+                setEpTr(no) {
+                    it.copy(done = d.pagesTranslated, total = d.pagesTotal, settled = d.pagesSettled)
+                }
+                if (d.status == "done") {
+                    finished = true
+                    break
+                }
+                // 后端连这一话的图都取不到时任务永远起不来：别干等到保险丝
+                if (d.status != "running" && d.pagesTotal == 0 && round >= 10) {
+                    setEpTr(no) { it.copy(running = false, error = "后端取不到这一话的图") }
+                    break
+                }
+                // status 是 idle：说明没有任务在跑（别的集占着 / 排队没排上），隔一会再踢
+                if (d.status != "running" && System.currentTimeMillis() - lastKick > TR_KICK_MS) {
+                    lastKick = System.currentTimeMillis()
+                    runCatching { Repo.startEpisodeTranslation(tid, no) }
+                }
+                if (round >= TR_MAX_ROUNDS) {
+                    setEpTr(no) { it.copy(running = false, error = "等太久了，先停在这") }
+                    break
+                }
+            }
+            setEpTr(no) { it.copy(running = false) }
+            // 译完一话：列表里的统计和各话状态都刷一遍
+            if (finished) refreshLibraryStates()
         }
     }
 

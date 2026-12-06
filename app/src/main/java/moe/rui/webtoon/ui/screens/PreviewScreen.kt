@@ -600,13 +600,17 @@ private fun Modifier.diagonalStripes(tint: Color): Modifier = drawBehind {
 private fun OcrOverlay(page: OcrPageDto) {
     if (page.width <= 0 || page.blocks.isEmpty()) return
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val scale = maxWidth.value / page.width      // dp / px
-        val imgH = page.height.toFloat()
+        val pageW = page.width.toFloat().coerceAtLeast(1f)
+        val scale = maxWidth.value / pageW          // dp / px
+        val screenW = maxWidth.value                // 一页能用的宽度（dp）
+        val pageHDp = page.height.toFloat() * scale
+        // 贴边留白：气泡正好顶到屏幕边缘看着像被切了一刀
+        val edge = 4f
         page.blocks.forEach { b ->
             val cn = b.cn?.takeIf { it.isNotBlank() } ?: return@forEach
             if (b.w <= 0 || b.h <= 0) return@forEach
             // 兜底：异常巨大的块（多半是排版误合并）不贴，免得盖住半张画
-            if (imgH > 0f && b.h / imgH > 0.25f) return@forEach
+            if (page.height > 0 && b.h / page.height.toFloat() > 0.25f) return@forEach
             // 中文通常比韩文长：字号随长度收一点，并且允许换行、框随文字长高
             var fs = (b.h * scale * 0.42f).coerceIn(9f, 20f)
             fs *= when {
@@ -616,13 +620,38 @@ private fun OcrOverlay(page: OcrPageDto) {
                 else -> 1f
             }
             fs = fs.coerceAtLeast(8f)
+
+            // ---- 宽度：先算「屏幕能放下多少」，再决定框多宽 ----
+            // 原来只夹到「原气泡宽 × 1.9」，靠右的气泡一长就被顶出屏幕：
+            // 中文比韩文长一截，1.9 倍往往比右边剩下的空间还宽。
+            val bubbleW = b.w * scale
+            val maxAllowed = (screenW - 2 * edge).coerceAtLeast(24f)
+            val minW = bubbleW.coerceIn(8f, maxAllowed)
+            val maxW = (bubbleW * 1.9f).coerceAtMost(maxAllowed).coerceAtLeast(minW)
+            // 右边放不下就往左挪，保证整块落在屏幕内（贴左边缘时退到 edge）
+            val x = if (b.x * scale + maxW > screenW - edge) {
+                (screenW - edge - maxW).coerceIn(0f, screenW).coerceAtLeast(edge)
+            } else {
+                (b.x * scale).coerceAtLeast(0f)
+            }
+
+            // ---- 竖直：中文往下长，别压到下一张图上 ----
+            var y = (b.y * scale).coerceAtLeast(0f)
+            if (pageHDp > 0f && maxW > 8f) {
+                // 粗估行数：中文按 1em 宽、行高 1.22，够用来判断会不越界
+                val lines = ((cn.length * fs) / (maxW - 6f)).toInt() + 1
+                // 盒子还有「至少和原气泡一样高」的下限，估高要取两者的大值
+                val estH = (lines * fs * 1.22f + 6f).coerceAtLeast(b.h * scale)
+                if (y + estH > pageHDp) y = (pageHDp - estH).coerceAtLeast(0f)
+            }
+
             var kr by remember(b.x, b.y, cn) { mutableStateOf(false) }
             val shape = RoundedCornerShape(6.dp)
-            // 盒子至少和原气泡一样大、文字居中，和面板的 .ocr-box 一致（min-width + min-height + flex center）
+            // 盒子至少和原气泡一样大、文字居中（同面板的 .ocr-box：min-width + min-height + flex center）
             Box(
                 modifier = Modifier
-                    .offset(x = (b.x * scale).dp, y = (b.y * scale).dp)
-                    .widthIn(min = (b.w * scale).dp, max = (b.w * scale * 1.9f).dp)
+                    .offset(x = x.dp, y = y.dp)
+                    .widthIn(min = minW.dp, max = maxW.dp)
                     .defaultMinSize(minHeight = (b.h * scale).dp)
                     .shadow(4.dp, shape)
                     .background(if (kr) Color(0xF5FFF6D6) else Color(0xEDFFFFFF), shape)
