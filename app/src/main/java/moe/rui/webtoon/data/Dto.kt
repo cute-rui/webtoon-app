@@ -117,8 +117,11 @@ data class DownloadJobDto(
 @Serializable
 data class LibraryStateDto(
     val no: Long = 0,
+    /** 这一集一共多少页 */
     val images: Int = 0,
     val bytes: Long = 0,
+    /** 其中已经落在后端磁盘上的页数；小于 images 说明剩下的在网盘，读的时候才取 */
+    val local: Int = 0,
 )
 
 /** 本地库里这部作品已入库的集（后端只扫磁盘，不联网） */

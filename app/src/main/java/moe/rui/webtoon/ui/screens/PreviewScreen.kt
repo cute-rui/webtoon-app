@@ -335,7 +335,9 @@ private fun ReaderTools(
             PvChip(text = if (trOn) "译注 开" else "译注 关", on = trOn, onClick = onToggleTr)
             PvChip(text = if (preTranslate) "预翻译 开" else "预翻译 关", on = preTranslate, onClick = onTogglePre)
             // 下载的落点是后端的本地库：这一颗只反映「后端库里有没有 / 后端下到第几张」
+            // 本地库阅读时图就在磁盘上；站点阅读看后端库里有没有、落没落地
             val inLibrary = fromLibrary || dl?.inLibrary == true
+            val onDisk = fromLibrary || dl?.local == true
             val savedCount = dl?.saved ?: 0
             val totalCount = dl?.total ?: 0
             PvChip(
@@ -343,11 +345,12 @@ private fun ReaderTools(
                     dl?.running == true ->
                         if (totalCount > 0) "下载中 $savedCount/$totalCount" else "下载中 $savedCount"
                     dl?.queued == true -> "排队中"
-                    inLibrary -> "已在库"
+                    onDisk -> "已在库"
+                    inLibrary -> if (totalCount > 0) "在库 $savedCount/$totalCount" else "在库"
                     else -> "下载到库"
                 },
-                on = inLibrary && dl?.running != true,
-                enabled = !inLibrary && dl?.running != true && dl?.queued != true,
+                on = onDisk && dl?.running != true,
+                enabled = !onDisk && dl?.running != true && dl?.queued != true,
                 onClick = onDownload,
             )
             PvChip(text = "回到顶部", on = false, onClick = onBackTop)

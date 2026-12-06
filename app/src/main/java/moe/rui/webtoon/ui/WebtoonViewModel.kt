@@ -65,12 +65,12 @@ data class DlState(
     val saved: Int = 0,
     /** 这一集一共几页（后端取到原图列表才知道） */
     val total: Int = 0,
-    /** 后端本地库里已经有这一集：阅读直接读磁盘 */
+    /** 后端本地库里已经有这一集：阅读能读（在网盘的页按需取） */
     val inLibrary: Boolean = false,
     val error: String? = null,
 ) {
-    /** 整集都在库里了 */
-    val stored: Boolean get() = inLibrary
+    /** 整集都在后端磁盘上（网盘模式读到一半时是 false：剩下几页还在网盘） */
+    val local: Boolean get() = inLibrary && total > 0 && saved >= total
 }
 
 /**
@@ -428,17 +428,17 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val c = runCatching { Repo.libraryCheck(titleId) }.getOrNull() ?: return@launch
             _libDir.value = c.dir.orEmpty()
-            val inLib = c.episodes.filter { it.images > 0 }.associate { it.no to it.images }
+            // no → (总页数, 已落地页数)
+            val inLib = c.episodes
+                .filter { it.images > 0 }
+                .associate { it.no to (it.images to it.local) }
             _dl.update { m ->
                 val next = m.toMutableMap()
-                inLib.forEach { (no, images) ->
+                inLib.forEach { (no, v) ->
                     val cur = next[no] ?: DlState()
-                    // 正在下的集保留实时进度，只用磁盘事实把「已入库」标上
-                    next[no] = cur.copy(
-                        inLibrary = true,
-                        saved = maxOf(cur.saved, images),
-                        total = maxOf(cur.total, images),
-                    )
+                    // 正在下的集保留实时进度，只用磁盘事实把「已入库 / 已落地几张」标上
+                    if (cur.running || cur.queued) return@forEach
+                    next[no] = cur.copy(inLibrary = true, saved = v.second, total = v.first)
                 }
                 // 不在库里了（面板那边删过目录）：把「已入库」撤掉，别骗用户
                 // 先取键快照：边遍历边改 map 会抛 ConcurrentModificationException
@@ -463,7 +463,7 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
         ensureDlTitle(titleId)
         todo.forEach { no ->
             val cur = _dl.value[no]
-            if (cur?.inLibrary == true) return@forEach          // 已经在库里
+            if (cur?.local == true) return@forEach              // 整集都在磁盘上了
             if (cur?.queued == true || cur?.running == true) return@forEach
             setDl(no) { it.copy(queued = true, error = null) }
             dlQueue.addLast(no)

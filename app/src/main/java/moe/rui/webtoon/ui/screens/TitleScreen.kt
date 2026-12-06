@@ -111,7 +111,7 @@ fun TitleScreen(
                             vm.downloadEpisodes(
                                 data.titleId,
                                 data.episodes
-                                    .filter { ep -> !ep.charge && dl[ep.no]?.inLibrary != true }
+                                    .filter { ep -> !ep.charge && dl[ep.no]?.local != true }
                                     .map { it.no },
                             )
                         },
@@ -182,7 +182,8 @@ private fun TitleActions(
     onDownloadPage: () -> Unit,
     onStopDownload: () -> Unit,
 ) {
-    val pending = data.episodes.count { !it.charge && dl[it.no]?.inLibrary != true }
+    // 「还需要下」= 没在库里，或者只在网盘、没落到磁盘上
+    val pending = data.episodes.count { !it.charge && dl[it.no]?.local != true }
     val busy = data.episodes.any { dl[it.no]?.running == true || dl[it.no]?.queued == true }
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
         Row(
@@ -259,13 +260,16 @@ private fun DlChip(dl: DlState?, locked: Boolean = false, onClick: () -> Unit) {
     val saved = dl?.saved ?: 0
     val total = dl?.total ?: 0
     val failed = dl?.error != null
-    val stored = dl?.inLibrary == true
+    val stored = dl?.local == true
+    // 在库里但只在网盘：读得出来，只是每页要等后端去取一次
+    val partial = dl?.inLibrary == true && !stored
 
     val label = when {
         // 付费集上游没有原图：排进队列只会立刻报错，直接标出来
         locked -> "付费"
         running -> if (total > 0) "下载中 $saved/$total" else "下载中 $saved"
         queued -> "排队"
+        partial -> "在库 $saved/$total"
         failed -> "重试"
         stored -> "已在库"
         else -> "下载到库"
@@ -273,6 +277,7 @@ private fun DlChip(dl: DlState?, locked: Boolean = false, onClick: () -> Unit) {
     val tint = when {
         failed -> MaterialTheme.colorScheme.error
         running || queued -> MaterialTheme.colorScheme.secondary
+        partial -> MaterialTheme.colorScheme.tertiary
         stored -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
