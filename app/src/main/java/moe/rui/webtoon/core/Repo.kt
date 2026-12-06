@@ -3,6 +3,7 @@ package moe.rui.webtoon.core
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -16,6 +17,7 @@ import moe.rui.webtoon.data.CorpusDocDto
 import moe.rui.webtoon.data.CorpusDto
 import moe.rui.webtoon.data.BackendSettingsDto
 import moe.rui.webtoon.data.CorpusTitlesDto
+import moe.rui.webtoon.data.DownloadJobDto
 import moe.rui.webtoon.data.DebugLogDto
 import moe.rui.webtoon.data.EpisodeFilesDto
 import moe.rui.webtoon.data.EpisodeTranslationDto
@@ -24,6 +26,7 @@ import moe.rui.webtoon.data.LocalEpisodeDto
 import moe.rui.webtoon.data.GlossaryDto
 import moe.rui.webtoon.data.HealthDto
 import moe.rui.webtoon.data.JobDto
+import moe.rui.webtoon.data.LibraryCheckDto
 import moe.rui.webtoon.data.LibraryDto
 import moe.rui.webtoon.data.PreviewDto
 import moe.rui.webtoon.data.SearchDto
@@ -97,22 +100,28 @@ object Repo {
         }))
 
     /**
-     * 把这一集的图存到手机里（已存在的跳过）。
-     * titleDir 非空 = 从本地库读；为空 = 从站点取（后端代理）。
+     * 把这几个集交给后端下载（落点是**后端的本地库**，不是手机）。
+     *
+     * 一个任务能下多集：比每集单开省掉很多次「抓整份单集列表」。
+     * keepLocal 由 Rust 侧带上（后端存储配了 WebDAV 时也要留本地副本，
+     * 否则库里有这一集、一页都读不出来）。
      */
-    suspend fun downloadEpisode(
-        titleId: Long,
-        no: Long,
-        titleDir: String? = null,
-        limit: Int? = null,
-    ): EpisodeFilesDto = parse(callRaw("episode.download", buildJsonObject {
-        put("titleId", titleId)
-        put("no", no)
-        if (!titleDir.isNullOrBlank()) put("titleDir", titleDir)
-        // limit：这一批最多下几张。调用方拆批来刷「已存 n/总数」，
-        // 否则下一集 100 张的图只能干等两分钟，中间一点进度都没有
-        if (limit != null) put("limit", limit)
-    }))
+    suspend fun startDownload(titleId: Long, nos: List<Long>): DownloadJobDto =
+        parse(callRaw("download.start", buildJsonObject {
+            put("titleId", titleId)
+            // 逗号串：Rust 侧的 nums_arg 两种写法都收
+            put("nos", nos.joinToString(","))
+        }))
+
+    suspend fun downloadJob(id: String): DownloadJobDto =
+        parse(callRaw("download.job", buildJsonObject { put("id", id) }))
+
+    suspend fun cancelDownload(id: String): JsonElement =
+        parse(callRaw("download.cancel", buildJsonObject { put("id", id) }))
+
+    /** 本地库里这部作品已经入库了哪几集（只读后端磁盘） */
+    suspend fun libraryCheck(titleId: Long): LibraryCheckDto =
+        parse(callRaw("library.check", buildJsonObject { put("titleId", titleId) }))
 
     suspend fun debugLog(): DebugLogDto = parse(callRaw("debug.get"))
 

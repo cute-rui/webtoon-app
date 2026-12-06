@@ -35,11 +35,11 @@ import moe.rui.webtoon.data.OcrPageDto
 import moe.rui.webtoon.data.TitleDto
 import moe.rui.webtoon.data.UpdateInfoDto
 
-/** 离线下载一批多少张：一次 8 张，回来就刷新「已存 n/总数」 */
-private const val DOWNLOAD_BATCH = 8
+/** 下载进度轮询间隔：后端任务自己跑，前端每 2 秒问一次 */
+private const val DL_POLL_MS = 2_000L
 
-/** 保险丝：最多循环多少批（一集 1000 张也就 125 批，够用） */
-private const val DOWNLOAD_MAX_ROUNDS = 400
+/** 保险丝：最多盯多少轮（2 秒一轮，约 30 分钟） */
+private const val DL_MAX_ROUNDS = 900
 
 /** 本地库补译：每轮问一次进度（后端自己会跑，前端只是看着） */
 private const val TR_POLL_MS = 3_000L
@@ -51,22 +51,26 @@ private const val TR_KICK_MS = 15_000L
 private const val TR_MAX_ROUNDS = 500
 
 /**
- * 一集的离线下载进度。详情页与阅读页共用这张表（key 是集号），
- * 否则同一个下载在两处各显示各的：详情页说「已存 90 张」，进阅读页又变成「下载」。
+ * 一集在后端本地库里的状态。详情页与阅读页共用这张表（key 是集号）。
+ *
+ * 「下载」的落点是后端的本地库，所以这里每一格都是磁盘事实（inLibrary）
+ * 或者后端任务的实时进度（running/saved/total），不是手机里的副本。
  */
 data class DlState(
-    /** 正在下这一集 */
+    /** 后端正在下这一集 */
     val running: Boolean = false,
-    /** 在队列里等（点「下载本页」后，前面的集还没下完） */
+    /** 排在前面的任务后面等 */
     val queued: Boolean = false,
-    /** 手机里已经存了几张 */
+    /** 后端已经下到几页 */
     val saved: Int = 0,
-    /** 这一集一共多少张（只有下过才知道；只扫本地时是 0） */
+    /** 这一集一共几页（后端取到原图列表才知道） */
     val total: Int = 0,
+    /** 后端本地库里已经有这一集：阅读直接读磁盘 */
+    val inLibrary: Boolean = false,
     val error: String? = null,
 ) {
-    /** 整集都在本地了 */
-    val stored: Boolean get() = total > 0 && saved >= total
+    /** 整集都在库里了 */
+    val stored: Boolean get() = inLibrary
 }
 
 /**
@@ -93,9 +97,6 @@ data class EpTrState(
     val finished: Boolean
         get() = total > 0 && (if (settled > 0) settled else done) >= total
 }
-
-/** 排队中的一集：哪个作品、第几话、本地库目录（站点阅读传 null） */
-private data class DlTask(val titleId: Long, val no: Long, val titleDir: String?)
 
 /** 三态：加载中 / 成功 / 失败。UI 只按这个渲染，不再各自造轮子。 */
 data class UiState<T>(
@@ -167,17 +168,19 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
     private val _epFiles = MutableStateFlow(EpisodeFilesDto())
     val epFiles: StateFlow<EpisodeFilesDto> = _epFiles.asStateFlow()
 
-    /** 每集的离线下载进度（详情页 + 阅读页共用） */
+    /** 每集在后端本地库里的状态（详情页 + 阅读页共用） */
     private val _dl = MutableStateFlow<Map<Long, DlState>>(emptyMap())
     val dl: StateFlow<Map<Long, DlState>> = _dl.asStateFlow()
 
-    /** 待下的集（FIFO）。一次只下一集，免得几个集同时抢后端和磁盘 */
-    private val dlQueue = ArrayDeque<DlTask>()
+    /** 本地库里这部作品的目录（已在库的集直接从这里读图）；空 = 一部都没下过 */
+    private val _libDir = MutableStateFlow("")
+    val libDir: StateFlow<String> = _libDir.asStateFlow()
+
+    /** 待交给后端的集（FIFO）：攒一批开一个任务，不每集单开 */
+    private val dlQueue = ArrayDeque<Long>()
     private var dlWorker: Job? = null
     /** 这批任务属于哪个作品：换作品就清空队列与进度，避免集号撞车 */
     private var dlTitleId: Long = 0L
-    /** 阅读页当前那一集：下完顺手把 epFiles 换成本地图 */
-    private var readerEpNo: Long = 0L
 
     /** 本地库每话的补译进度（key 是集号，同一部作品共用一张表） */
     private val _libTr = MutableStateFlow<Map<Long, EpTrState>>(emptyMap())
@@ -395,59 +398,85 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- 离线下载 / 调试日志
 
-    /** 手机里这一集已经存了哪几页（打开阅读页时问一次） */
+    /** 手机里这一集已经存了哪几页（打开阅读页时问一次）。
+     *
+     * 只跟「阅读时用本地图」有关：老版本用「存到手机」下过的那几集还在磁盘上，
+     * 有就直接读，不重复走网络。
+     */
     fun refreshEpisodeFiles(titleId: Long, no: Long) {
         if (titleId <= 0 || no <= 0) return
-        readerEpNo = no
         // 换集先清空：否则上一集已下载的图会被套到这一集上
         _epFiles.value = EpisodeFilesDto()
         viewModelScope.launch {
             runCatching { Repo.episodeFiles(titleId, no) }
-                .onSuccess {
-                    _epFiles.value = it
-                    // 顺手把「已存几张」同步进公共表：详情页返回时显示的是同一个数
-                    setDl(no) { s2 -> if (s2.running) s2 else s2.copy(saved = it.count) }
-                }
-                .onFailure { /* 拉不到就按「没下载」处理，不打扰阅读 */ }
+                .onSuccess { _epFiles.value = it }
+                .onFailure { /* 拉不到就按「没有本地图」处理，不打扰阅读 */ }
         }
     }
 
+    // ---------------------------------------------------------------- 下载（进后端本地库）
+
     /**
-     * 扫一遍这几集在手机里已存几张（只读本地磁盘，不联网）。
-     * 详情页一进来就调它，于是每行能直接显示「已存 90 张」而不是一律「下载」。
+     * 下载：落点是**后端的本地库**（output/<titleId>_<标题>/episodes/...），不是手机。
+     *
+     * 这样一份图只存在后端一处：面板、App 本地库、阅读页看到的是同一批文件，
+     * 也不占手机空间。前端只负责「叫后端下」+ 盯进度 + 下完刷新列表。
      */
-    fun refreshStored(titleId: Long, nos: List<Long>) {
-        val todo = nos.filter { it > 0 }
-        if (titleId <= 0 || todo.isEmpty()) return
+    fun refreshLibraryStates(titleId: Long) {
+        if (titleId <= 0) return
         ensureDlTitle(titleId)
         viewModelScope.launch {
-            for (no in todo) {
-                val d = runCatching { Repo.episodeFiles(titleId, no) }.getOrNull() ?: continue
-                // 正在下的集别用扫盘结果盖掉实时进度（扫盘看不到 total）
-                setDl(no) { cur ->
-                    if (cur.running || cur.queued) cur else cur.copy(saved = d.count)
+            val c = runCatching { Repo.libraryCheck(titleId) }.getOrNull() ?: return@launch
+            _libDir.value = c.dir.orEmpty()
+            val inLib = c.episodes.filter { it.images > 0 }.associate { it.no to it.images }
+            _dl.update { m ->
+                val next = m.toMutableMap()
+                inLib.forEach { (no, images) ->
+                    val cur = next[no] ?: DlState()
+                    // 正在下的集保留实时进度，只用磁盘事实把「已入库」标上
+                    next[no] = cur.copy(
+                        inLibrary = true,
+                        saved = maxOf(cur.saved, images),
+                        total = maxOf(cur.total, images),
+                    )
                 }
+                // 不在库里了（面板那边删过目录）：把「已入库」撤掉，别骗用户
+                // 先取键快照：边遍历边改 map 会抛 ConcurrentModificationException
+                next.keys.toList().forEach { no ->
+                    val st = next[no] ?: return@forEach
+                    if (st.inLibrary && !inLib.containsKey(no)) next[no] = st.copy(inLibrary = false)
+                }
+                next
             }
         }
     }
 
     /**
-     * 把这几集按顺序存到手机（FIFO，一次下一集）。
+     * 把这几集交给后端下载。
      *
-     * 阅读页的「存到手机」和详情页的「下载本页」走同一个队列：
-     * 点一串集不会各自开一条协程去抢后端，也不会出现两集进度互相覆盖。
+     * 队列里攒够一批只开一个任务：后端一个任务能下多集，比每集单开省掉一次「抓整份单集列表」；
+     * 同一部作品的 manifest 是同一个文件，并发任务只会互相盖。
      */
-    fun downloadEpisodes(titleId: Long, nos: List<Long>, titleDir: String? = null) {
+    fun downloadEpisodes(titleId: Long, nos: List<Long>) {
         val todo = nos.filter { it > 0 }.distinct()
         if (titleId <= 0 || todo.isEmpty()) return
         ensureDlTitle(titleId)
         todo.forEach { no ->
             val cur = _dl.value[no]
-            if (cur?.running == true || cur?.queued == true) return@forEach
+            if (cur?.inLibrary == true) return@forEach          // 已经在库里
+            if (cur?.queued == true || cur?.running == true) return@forEach
             setDl(no) { it.copy(queued = true, error = null) }
-            dlQueue.addLast(DlTask(titleId, no, titleDir))
+            dlQueue.addLast(no)
         }
         if (dlWorker?.isActive != true) dlWorker = viewModelScope.launch { drainDownloads() }
+    }
+
+    /** 不再盯着下载进度（后端任务照跑，图照样进库） */
+    fun stopWatchingDownload() {
+        dlQueue.clear()
+        dlWorker?.cancel()
+        dlWorker = null
+        _dl.update { m -> m.mapValues { (_, v) -> v.copy(queued = false, running = false) } }
     }
 
     /** 清掉这个作品的下载进度与队列（换作品时用，也方便「重来」） */
@@ -455,40 +484,72 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
         if (titleId == dlTitleId) return
         dlTitleId = titleId
         dlQueue.clear()
+        dlWorker?.cancel()
+        dlWorker = null
         _dl.value = emptyMap()
+        _libDir.value = ""
     }
 
     private fun setDl(no: Long, f: (DlState) -> DlState) {
         _dl.update { m -> m + (no to f(m[no] ?: DlState())) }
     }
 
-    /** 队列工人：逐集、逐批下载，每批回来刷一次进度 */
+    /** 队列工人：攒一批集交给后端，然后每 2 秒问一次任务进度 */
     private suspend fun drainDownloads() {
         while (true) {
-            val task = dlQueue.removeFirstOrNull() ?: break
-            val no = task.no
-            setDl(no) { it.copy(queued = false, running = true, error = null) }
-            var round = 0
-            var last: EpisodeFilesDto? = null
+            // 把队列里排着的集一次拿走：后端一个任务能下多集
+            val batch = mutableListOf<Long>()
             while (true) {
-                val out = runCatching {
-                    Repo.downloadEpisode(task.titleId, no, task.titleDir, limit = DOWNLOAD_BATCH)
-                }
-                val d = out.getOrNull()
-                if (d == null) {
-                    setDl(no) { it.copy(running = false, error = out.exceptionOrNull()?.message ?: "下载失败") }
+                val no = dlQueue.removeFirstOrNull() ?: break
+                batch.add(no)
+            }
+            if (batch.isEmpty()) break
+            batch.forEach { no -> setDl(no) { it.copy(queued = false, running = true, error = null) } }
+
+            val started = runCatching { Repo.startDownload(dlTitleId, batch) }
+            val job = started.getOrNull()
+            if (job == null) {
+                val msg = started.exceptionOrNull()?.message ?: "后端不接受这个下载任务"
+                batch.forEach { no -> setDl(no) { it.copy(running = false, error = msg) } }
+                continue
+            }
+
+            var round = 0
+            while (true) {
+                delay(DL_POLL_MS)
+                round += 1
+                val v = runCatching { Repo.downloadJob(job.id) }.getOrNull()
+                if (v == null) {
+                    batch.forEach { no ->
+                        setDl(no) { it.copy(running = false, error = "读不到下载进度（后端掉线？）") }
+                    }
                     break
                 }
-                last = d
-                setDl(no) { DlState(saved = d.count, total = d.total) }
-                if (d.downloaded <= 0) break                  // 剩下的之前就都在本地
-                if (d.total > 0 && d.count >= d.total) break  // 下完了
-                round += 1
-                if (round > DOWNLOAD_MAX_ROUNDS) break
+                // 任务里每集的张数就是「下载中 42/126」的来源
+                v.episodes.forEach { ep ->
+                    setDl(ep.no) { cur ->
+                        cur.copy(
+                            running = v.running,
+                            saved = ep.imagesDone,
+                            total = ep.imagesTotal,
+                            error = when (ep.status) {
+                                "failed" -> ep.error ?: "后端下载失败"
+                                "skipped" -> "后端跳过：付费或无访问权限"
+                                else -> cur.error
+                            },
+                        )
+                    }
+                }
+                if (v.finished) break
+                if (round > DL_MAX_ROUNDS) {
+                    batch.forEach { no -> setDl(no) { it.copy(running = false, error = "等太久了，先停在这") } }
+                    break
+                }
             }
-            setDl(no) { it.copy(running = false) }
-            // 正在读的就是这一集：直接把本地图换上，不用手动刷新
-            if (no == readerEpNo && last != null) _epFiles.value = last!!
+            batch.forEach { no -> setDl(no) { it.copy(running = false) } }
+            // 「到底进没进库」以磁盘为准：任务报 done 也可能有集被跳过
+            refreshLibraryStates(dlTitleId)
+            refreshLibrary()
         }
     }
 
@@ -547,7 +608,7 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 一话收工后重新扫列表，并把整部作品各话的状态拉一遍（后端可能顺手推进了别的集） */
-    private suspend fun refreshLibraryStates() {
+    private suspend fun reloadAfterTranslate() {
         val dto = runCatching { Repo.libraryEpisodes(libEpsDir) }.getOrNull() ?: return
         _libEps.update { it.copy(data = dto) }
         val tid = dto.episodes.firstOrNull()?.titleId ?: libTrTitleId
@@ -623,7 +684,7 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
             }
             setEpTr(no) { it.copy(running = false) }
             // 译完一话：列表里的统计和各话状态都刷一遍
-            if (finished) refreshLibraryStates()
+            if (finished) reloadAfterTranslate()
         }
     }
 

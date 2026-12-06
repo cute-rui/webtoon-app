@@ -53,11 +53,14 @@ fun TitleScreen(
     vm: WebtoonViewModel,
     onOpenCorpus: (Long) -> Unit = {},
     onOpenPreview: (Long, Long) -> Unit,
+    // 已在后端本地库的集，点进去直接读磁盘原图（比现拉站点快，也不吃代理）
+    onOpenLibrary: (String, Long) -> Unit = { _, _ -> },
 ) {
     val state by vm.title.collectAsStateWithLifecycle()
     val data = state.data
     val textTr by vm.textTr.collectAsStateWithLifecycle()
     val dl by vm.dl.collectAsStateWithLifecycle()
+    val libDir by vm.libDir.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
 
     // 作品名 / 简介 / 集标题也交给后端翻译（带 titleId，用该作品的术语表）
@@ -71,11 +74,11 @@ fun TitleScreen(
         vm.ensureTexts(texts, d.titleId)
     }
 
-    // 每进一页就问一遍「这几集在手机里已存几张」：只读本地磁盘，不联网。
-    // 不问的话每行都只能写「下载」，已经存好的集看起来像没下过。
+    // 每进一页问一遍「哪几集已经在后端本地库里」：后端只扫磁盘，不联网。
+    // 不问的话每行都只能写「下载」，已经入库的集看起来像没下过。
     LaunchedEffect(data?.titleId, data?.page) {
         val d = data ?: return@LaunchedEffect
-        if (d.episodes.isNotEmpty()) vm.refreshStored(d.titleId, d.episodes.map { it.no })
+        if (d.episodes.isNotEmpty()) vm.refreshLibraryStates(d.titleId)
     }
 
     // 翻页后回到顶部：否则停在上一页的滚动位置，看着像没换成新的一页
@@ -103,16 +106,16 @@ fun TitleScreen(
                         loading = state.loading,
                         dl = dl,
                         onOpenCorpus = { onOpenCorpus(data.titleId) },
-                        // 已存好的跳过：后端每批回来会告诉我们 downloaded 是不是 0，
-                        // 全在本地时第一批就返回，不会真的重下一遍
+                        // 已在库里 / 付费的跳过：付费集上游根本没有原图，排进去只会立刻报错
                         onDownloadPage = {
                             vm.downloadEpisodes(
                                 data.titleId,
                                 data.episodes
-                                    .filter { ep -> !ep.charge && dl[ep.no]?.stored != true }
+                                    .filter { ep -> !ep.charge && dl[ep.no]?.inLibrary != true }
                                     .map { it.no },
                             )
                         },
+                        onStopDownload = { vm.stopWatchingDownload() },
                     )
                 }
                 if (!data.accessible) {
@@ -143,7 +146,14 @@ fun TitleScreen(
                         dl = dl[ep.no],
                         locked = ep.charge,
                         onDownload = { vm.downloadEpisodes(data.titleId, listOf(ep.no)) },
-                        onClick = { onOpenPreview(data.titleId, ep.no) },
+                        onClick = {
+                            // 已经在后端本地库里的集：直接读磁盘原图，不用再去站点现拉
+                            if (dl[ep.no]?.inLibrary == true && libDir.isNotBlank()) {
+                                onOpenLibrary(libDir, ep.no)
+                            } else {
+                                onOpenPreview(data.titleId, ep.no)
+                            }
+                        },
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 }
@@ -170,8 +180,9 @@ private fun TitleActions(
     dl: Map<Long, DlState>,
     onOpenCorpus: () -> Unit,
     onDownloadPage: () -> Unit,
+    onStopDownload: () -> Unit,
 ) {
-    val pending = data.episodes.count { !it.charge && dl[it.no]?.stored != true }
+    val pending = data.episodes.count { !it.charge && dl[it.no]?.inLibrary != true }
     val busy = data.episodes.any { dl[it.no]?.running == true || dl[it.no]?.queued == true }
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
         Row(
@@ -191,8 +202,12 @@ private fun TitleActions(
                     Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                 }
                 Spacer(Modifier.width(6.dp))
-                // 「补齐」而不是「下载」：已存一部分的集也会进队列，后端会跳过已有的页
-                Text(if (pending > 0) "补齐本页 $pending 集" else "本页已全存")
+                // 下到后端的本地库：下完这一页的集在本地库里就能直接读
+                Text(if (pending > 0) "下载到库 $pending 集" else "本页已入库")
+            }
+            if (busy) {
+                // 后端一集要一两分钟：给个「不再等」，不然只能盯着看不动的进度
+                OutlinedButton(onClick = onStopDownload) { Text("不再等") }
             }
             if (loading) {
                 CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
@@ -244,22 +259,21 @@ private fun DlChip(dl: DlState?, locked: Boolean = false, onClick: () -> Unit) {
     val saved = dl?.saved ?: 0
     val total = dl?.total ?: 0
     val failed = dl?.error != null
-    val stored = total > 0 && saved >= total
+    val stored = dl?.inLibrary == true
 
     val label = when {
         // 付费集上游没有原图：排进队列只会立刻报错，直接标出来
         locked -> "付费"
-        running -> if (total > 0) "$saved/$total" else "$saved"
+        running -> if (total > 0) "下载中 $saved/$total" else "下载中 $saved"
         queued -> "排队"
-        stored -> "已存"
-        saved > 0 -> "已存 $saved"
         failed -> "重试"
-        else -> "下载"
+        stored -> "已在库"
+        else -> "下载到库"
     }
     val tint = when {
         failed -> MaterialTheme.colorScheme.error
         running || queued -> MaterialTheme.colorScheme.secondary
-        saved > 0 -> MaterialTheme.colorScheme.primary
+        stored -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val shape = RoundedCornerShape(999.dp)

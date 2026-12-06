@@ -208,9 +208,15 @@ fun WebtoonApp(vm: WebtoonViewModel) {
                 composable("title/{id}") { entry ->
                     val id = entry.arguments?.getString("id")?.toLongOrNull() ?: 0L
                     LaunchedEffect(id) { vm.openTitle(id) }
-                    TitleScreen(vm, onOpenCorpus = { id -> nav.navigate("corpus/" + id) }) { titleId, no ->
-                        nav.navigate("preview/$titleId/$no")
-                    }
+                    TitleScreen(
+                        vm = vm,
+                        onOpenCorpus = { id -> nav.navigate("corpus/" + id) },
+                        onOpenPreview = { titleId, no -> nav.navigate("preview/$titleId/$no") },
+                        // 已经在后端本地库的集：走本地库阅读路由，直接读磁盘原图
+                        onOpenLibrary = { dir, no ->
+                            nav.navigate("local/" + android.net.Uri.encode(dir) + "/" + no)
+                        },
+                    )
                 }
                 composable("preview/{id}/{no}") { entry ->
                     val id = entry.arguments?.getString("id")?.toLongOrNull() ?: 0L

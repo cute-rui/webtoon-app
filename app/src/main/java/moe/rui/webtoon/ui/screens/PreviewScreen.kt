@@ -197,9 +197,7 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
                 onTogglePre = { preTrOverride = !preTranslate },
                 fromLibrary = localDir != null,
                 dl = dl,
-                saved = files.count,
-                total = files.total,
-                onDownload = { vm.downloadEpisodes(realTitleId, listOf(no), localDir) },
+                onDownload = { vm.downloadEpisodes(realTitleId, listOf(no)) },
                 onBackTop = { scope.launch { listState.animateScrollToItem(0) } },
                 status = when {
                     dl?.error != null -> "下载出错：${dl?.error}"
@@ -209,7 +207,8 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
                         "后端翻译中 ${tr.translated}/${tr.total} 页 · 第 ${(tr.translated / tr.windowSize.coerceAtLeast(1)) + 1} 窗"
                     }
                     tr.total > 0 -> "已译 ${tr.translated}/${tr.total} 页"
-                    hasLocal -> "已存 ${localPages.size} 张 · 离线可读"
+                    dl?.inLibrary == true -> "已在后端库：图直接读后端磁盘"
+                    hasLocal -> "手机里有 ${localPages.size} 张旧副本 · 离线可读"
                     else -> "开「预翻译」让后端先译，或开「译注」边读边译"
                 },
                 statusIsError = dl?.error != null || tr.error != null,
@@ -315,8 +314,6 @@ private fun ReaderTools(
     onTogglePre: () -> Unit,
     fromLibrary: Boolean,
     dl: DlState?,
-    saved: Int,
-    total: Int,
     onDownload: () -> Unit,
     onBackTop: () -> Unit,
     status: String,
@@ -337,21 +334,20 @@ private fun ReaderTools(
         ) {
             PvChip(text = if (trOn) "译注 开" else "译注 关", on = trOn, onClick = onToggleTr)
             PvChip(text = if (preTranslate) "预翻译 开" else "预翻译 关", on = preTranslate, onClick = onTogglePre)
-            // 状态以公共表为准，本地文件的张数兜底（刚进页面时表里还没有这一集）
-            val savedCount = maxOf(saved, dl?.saved ?: 0)
-            val totalCount = maxOf(total, dl?.total ?: 0)
+            // 下载的落点是后端的本地库：这一颗只反映「后端库里有没有 / 后端下到第几张」
+            val inLibrary = fromLibrary || dl?.inLibrary == true
+            val savedCount = dl?.saved ?: 0
+            val totalCount = dl?.total ?: 0
             PvChip(
                 text = when {
                     dl?.running == true ->
                         if (totalCount > 0) "下载中 $savedCount/$totalCount" else "下载中 $savedCount"
                     dl?.queued == true -> "排队中"
-                    savedCount > 0 -> "已存 $savedCount 张"
-                    // 本地库的图本来就在服务器磁盘上：这一颗是「拉到手机」，不是「再下一次」
-                    fromLibrary -> "存到手机"
-                    else -> "下载"
+                    inLibrary -> "已在库"
+                    else -> "下载到库"
                 },
-                on = savedCount > 0 && dl?.running != true,
-                enabled = dl?.running != true && dl?.queued != true,
+                on = inLibrary && dl?.running != true,
+                enabled = !inLibrary && dl?.running != true && dl?.queued != true,
                 onClick = onDownload,
             )
             PvChip(text = "回到顶部", on = false, onClick = onBackTop)

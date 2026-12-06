@@ -61,10 +61,73 @@ data class EpisodeFilesDto(
     val dir: String = "",
     val files: List<String> = emptyList(),
     val bytes: Long = 0,
-    /** 这次新下载的张数（0 = 之前就都在本地） */
-    val downloaded: Int = 0,
-    /** 这一集一共多少张（下载时才知道；只查本地文件时为 0） */
-    val total: Int = 0,
+)
+
+/** 一集在后端下载任务里的状态（进度按张数算，和面板一致） */
+@Serializable
+data class DlEpDto(
+    val no: Long = 0,
+    val subtitle: String = "",
+    /** pending | fetching | downloading | done | skipped | failed */
+    val status: String = "",
+    val imagesTotal: Int = 0,
+    val imagesDone: Int = 0,
+    val bytes: Long = 0,
+    val error: String? = null,
+)
+
+/**
+ * 后端下载任务。
+ *
+ * App 的「下载」不是把图拉到手机，而是让后端把这些集下进**后端的本地库**：
+ * 下完之后本地库列表里就有这一部，阅读直接读磁盘上的原图。
+ */
+@Serializable
+data class DownloadJobDto(
+    val id: String = "",
+    val titleId: Long = 0,
+    val titleName: String = "",
+    /** queued | running | done | failed | canceled | partial */
+    val status: String = "queued",
+    val mode: String = "",
+    val progress: Double = 0.0,
+    val imagesTotal: Int = 0,
+    val imagesDone: Int = 0,
+    val imagesFailed: Int = 0,
+    val bytes: Long = 0,
+    val bytesHuman: String = "",
+    val episodesTotal: Int = 0,
+    val episodesDone: Int = 0,
+    val episodesFailed: Int = 0,
+    val episodesSkipped: Int = 0,
+    val outputDir: String = "",
+    val storage: String = "",
+    val createdAt: String = "",
+    val finishedAt: String? = null,
+    val episodes: List<DlEpDto> = emptyList(),
+) {
+    /** 后端还在跑（queued 也算） */
+    val running: Boolean get() = status == "queued" || status == "running"
+
+    /** 收工了（成功或失败都算） */
+    val finished: Boolean get() = !running
+}
+
+/** 本地库里已入库的一集 */
+@Serializable
+data class LibraryStateDto(
+    val no: Long = 0,
+    val images: Int = 0,
+    val bytes: Long = 0,
+)
+
+/** 本地库里这部作品已入库的集（后端只扫磁盘，不联网） */
+@Serializable
+data class LibraryCheckDto(
+    val titleId: Long = 0,
+    /** 本地库里的目录；null = 一部都还没下过 */
+    val dir: String? = null,
+    val episodes: List<LibraryStateDto> = emptyList(),
 )
 
 /** 调试日志里的一条 */

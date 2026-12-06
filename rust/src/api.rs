@@ -7,10 +7,9 @@
 
 use crate::debuglog;
 use crate::model::*;
-use crate::util::{absolutize, clamp_limit, clamp_page, encode_component};
+use crate::util::{absolutize, clamp_limit, clamp_page, encode_component, human_bytes};
 use once_cell::sync::Lazy;
 use serde_json::Value;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use ureq::Agent;
@@ -291,6 +290,59 @@ pub fn library_episode(base: &str, dir: &str, no: i64) -> Result<LocalEpisodeDto
     Ok(dto)
 }
 
+// ---------------------------------------------------------------- 后端下载（下进本地库）
+
+/// 把这几集交给后端下载。
+///
+/// 下载的落点是**后端的本地库**（output/<titleId>_<标题>/episodes/...），
+/// 不是手机：下完之后 /api/library 里就有这一部，阅读直接读磁盘原图，
+/// 也不占手机空间。
+///
+/// keepLocal 是关键：后端存储如果配了 WebDAV，默认只上传不落本地，
+/// 结果就是「库里有这一集、一页都读不出来」。
+pub fn start_download(base: &str, title_id: i64, nos: &[i64]) -> Result<DownloadJobDto, String> {
+    let body = serde_json::json!({
+        "titleId": title_id,
+        "episodes": nos,
+        "mode": "range",
+        "keepLocal": true,
+    });
+    let raw = post_json(base, "/api/download", &body)?;
+    job_dto(raw)
+}
+
+/// 查一个下载任务的进度（按集给张数，UI 直接拿来刷胶囊）
+pub fn download_job(base: &str, id: &str) -> Result<DownloadJobDto, String> {
+    let raw = get_json(base, &format!("/api/jobs/{}", encode_component(id)), &[])?;
+    job_dto(raw)
+}
+
+/// 取消下载任务（已下的图留在库里，不会删）
+pub fn cancel_download(base: &str, id: &str) -> Result<Value, String> {
+    post_json(
+        base,
+        &format!("/api/jobs/{}/cancel", encode_component(id)),
+        &serde_json::json!({}),
+    )
+}
+
+/// 本地库里这部作品已经入库了哪几集（每集几张图）。只读后端磁盘，不联网。
+pub fn library_check(base: &str, title_id: i64) -> Result<LibraryCheckDto, String> {
+    let raw = get_json(
+        base,
+        "/api/library/check",
+        &[("titleId", title_id.to_string())],
+    )?;
+    serde_json::from_value(raw).map_err(|e| format!("本地库状态解析失败：{e}"))
+}
+
+fn job_dto(raw: Value) -> Result<DownloadJobDto, String> {
+    let mut dto: DownloadJobDto =
+        serde_json::from_value(raw).map_err(|e| format!("下载任务解析失败：{e}"))?;
+    dto.bytes_human = human_bytes(dto.bytes.max(0) as u64);
+    Ok(dto)
+}
+
 // ---------------------------------------------------------------- 后端设置（面板那一套）
 
 /// 读后端设置原文。字段比 App 关心的多（WebDAV、限速、worker 数…），回写时要整份
@@ -355,22 +407,7 @@ fn scan_images(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn ext_of(url: &str) -> String {
-    let path = url.split('?').next().unwrap_or(url);
-    let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    match ext.as_str() {
-        "jpg" | "jpeg" | "png" | "webp" => ext,
-        _ => "jpg".to_string(),
-    }
-}
-
-fn files_dto(
-    files_dir: &str,
-    title_id: i64,
-    no: i64,
-    downloaded: i64,
-    total: i64,
-) -> EpisodeFilesDto {
+fn files_dto(files_dir: &str, title_id: i64, no: i64) -> EpisodeFilesDto {
     let dir = episode_dir(files_dir, title_id, no);
     let files = scan_images(&dir);
     let bytes = files
@@ -386,119 +423,14 @@ fn files_dto(
             .map(|p| p.to_string_lossy().to_string())
             .collect(),
         bytes,
-        downloaded,
-        total,
     }
 }
 
 /// 这一集已经存在手机里的图片（按页序号排好），没有就返回空列表。
 ///
-/// 这里不联网，所以不知道这一集一共多少张，total 填 0；要看进度就得走 download。
+/// 只读磁盘：老版本用「存到手机」下过的那几集，阅读时仍然走本地文件。
 pub fn episode_files(files_dir: &str, title_id: i64, no: i64) -> Result<EpisodeFilesDto, String> {
-    Ok(files_dto(files_dir, title_id, no, 0, 0))
-}
-
-/// 这一集的原图地址：给了本地目录就走 /api/library/episode，否则走站点那一集的接口
-fn episode_image_urls(
-    base: &str,
-    title_id: i64,
-    no: i64,
-    dir: Option<&str>,
-) -> Result<Vec<String>, String> {
-    match dir.map(str::trim).filter(|d| !d.is_empty()) {
-        Some(dir) => {
-            let raw = get_json(
-                base,
-                "/api/library/episode",
-                &[("dir", dir.to_string()), ("no", no.to_string())],
-            )?;
-            let dto: LocalEpisodeDto =
-                serde_json::from_value(raw).map_err(|e| format!("本地单集解析失败：{e}"))?;
-            Ok(dto
-                .images
-                .iter()
-                .map(|u| absolutize(base, u))
-                .collect::<Vec<_>>())
-        }
-        None => {
-            let raw = get_json(base, &format!("/api/episode/{title_id}/{no}"), &[])?;
-            // 走代理改写：手机端不直连 Naver CDN
-            let dto = preview_from_raw(&raw, base, true)?;
-            Ok(dto.images)
-        }
-    }
-}
-
-/// 把这一集的所有图片存到手机里（已存在的跳过），返回按页序号排好的本地路径。
-///
-/// 为什么要它：图片本身在阅读时是一张张现拉的，翻到最后一页就退回去重拉；
-/// 离线（地铁里、后端重启）更是直接白屏。译注要预翻译，图也要能预下载。
-pub fn download_episode(
-    base: &str,
-    files_dir: &str,
-    title_id: i64,
-    no: i64,
-    dir: Option<&str>,
-    limit: Option<usize>,
-) -> Result<EpisodeFilesDto, String> {
-    let urls = episode_image_urls(base, title_id, no, dir)?;
-    if urls.is_empty() {
-        return Err("这一集没有可下载的图片".to_string());
-    }
-    let total = urls.len() as i64;
-    let out_dir = episode_dir(files_dir, title_id, no);
-    std::fs::create_dir_all(&out_dir).map_err(|e| format!("建目录失败：{e}"))?;
-    // 一批最多下几张：App 靠它把一集 100 张拆成若干批，中间能刷进度
-    let cap = limit.unwrap_or(usize::MAX).max(1);
-    let mut downloaded = 0i64;
-    for (i, url) in urls.iter().enumerate() {
-        if downloaded as usize >= cap {
-            break;
-        }
-        let path = out_dir.join(format!("{:04}.{}", i + 1, ext_of(url)));
-        if let Ok(meta) = std::fs::metadata(&path) {
-            if meta.len() > 0 {
-                continue;
-            }
-        }
-        let t0 = std::time::Instant::now();
-        let got = AGENT
-            .get(url)
-            .call()
-            .map_err(|e| format!("下载第 {} 张失败：{e}", i + 1))
-            .and_then(|resp| {
-                let mut buf: Vec<u8> = Vec::new();
-                resp.into_reader()
-                    .read_to_end(&mut buf)
-                    .map_err(|e| format!("读第 {} 张失败：{e}", i + 1))?;
-                if buf.is_empty() {
-                    return Err(format!("第 {} 张是空内容", i + 1));
-                }
-                std::fs::write(&path, &buf).map_err(|e| format!("写第 {} 张失败：{e}", i + 1))?;
-                Ok(buf.len())
-            });
-        match got {
-            Ok(n) => {
-                downloaded += 1;
-                debuglog::record(
-                    "IMG",
-                    t0.elapsed().as_millis(),
-                    true,
-                    &format!("{n} 字节 ← {url}"),
-                );
-            }
-            Err(e) => {
-                debuglog::record(
-                    "IMG",
-                    t0.elapsed().as_millis(),
-                    false,
-                    &format!("{e} ← {url}"),
-                );
-                return Err(e);
-            }
-        }
-    }
-    Ok(files_dto(files_dir, title_id, no, downloaded, total))
+    Ok(files_dto(files_dir, title_id, no))
 }
 
 /// 版本号比较：`1.10.0` > `1.9.9`，忽略前导 v；非数字段按 0 处理
@@ -732,12 +664,71 @@ pub fn corpus_md(base: &str, title_id: i64, limit: Option<i64>) -> Result<Corpus
 mod tests {
     use super::*;
 
+    /// 后端 /api/jobs/:id 的原样字段（camelCase，带每集进度）
     #[test]
-    fn image_ext_falls_back_to_jpg() {
-        assert_eq!(ext_of("https://a/x.JPEG"), "jpeg");
-        assert_eq!(ext_of("https://a/x.png?t=1"), "png");
-        assert_eq!(ext_of("https://a/x"), "jpg");
-        assert_eq!(ext_of("https://a/x.webp"), "webp");
+    fn parses_download_job() {
+        let raw = serde_json::json!({
+            "id": "835753-20261206120000-42",
+            "titleId": 835753,
+            "titleName": "결혼은 당신 형과",
+            "status": "running",
+            "mode": "range",
+            "progress": 37.5,
+            "imagesTotal": 126,
+            "imagesDone": 47,
+            "imagesFailed": 1,
+            "bytes": 1048576,
+            "episodesTotal": 1,
+            "episodesDone": 0,
+            "episodesFailed": 0,
+            "episodesSkipped": 0,
+            "outputDir": "output/835753_결혼은 당신 형과",
+            "storage": "local",
+            "createdAt": "2026-12-06T12:00:00+08:00",
+            "finishedAt": serde_json::Value::Null,
+            "episodes": [
+                { "no": 2, "subtitle": "2화", "status": "downloading",
+                  "imagesTotal": 126, "imagesDone": 47, "bytes": 1048576, "error": null }
+            ],
+            "log": ["存储：本地磁盘"]
+        });
+        let dto = job_dto(raw).expect("parse");
+        assert_eq!(dto.title_id, 835753);
+        assert_eq!(dto.status, "running");
+        assert_eq!(dto.images_total, 126);
+        assert_eq!(dto.episodes[0].no, 2);
+        assert_eq!(dto.episodes[0].images_done, 47);
+        assert_eq!(dto.bytes_human, "1.0 MB");
+        assert!(dto.finished_at.is_none());
+    }
+
+    /// 库里一部都没下过时后端回 dir=null、episodes=[]
+    #[test]
+    fn parses_empty_library_check() {
+        let raw =
+            serde_json::json!({ "titleId": 42, "dir": serde_json::Value::Null, "episodes": [] });
+        let dto: LibraryCheckDto = serde_json::from_value(raw).expect("parse");
+        assert_eq!(dto.title_id, 42);
+        assert!(dto.dir.is_none());
+        assert!(dto.episodes.is_empty());
+    }
+
+    /// 已入库：每集带张数，多给的字段（dir）要忽略掉而不是报错
+    #[test]
+    fn parses_library_check_with_episodes() {
+        let raw = serde_json::json!({
+            "titleId": 835753,
+            "dir": "output/835753_결혼은 당신 형과",
+            "episodes": [
+                { "no": 1, "images": 127, "bytes": 27013342, "dir": "output/x/episodes/0001_1화" },
+                { "no": 9, "images": 96, "bytes": 18300000 }
+            ]
+        });
+        let dto: LibraryCheckDto = serde_json::from_value(raw).expect("parse");
+        assert_eq!(dto.dir.as_deref(), Some("output/835753_결혼은 당신 형과"));
+        assert_eq!(dto.episodes.len(), 2);
+        assert_eq!(dto.episodes[0].images, 127);
+        assert_eq!(dto.episodes[1].no, 9);
     }
 
     /// 离线目录只认图片，且按文件名排序（页序号即文件名）
@@ -753,15 +744,14 @@ mod tests {
         std::fs::write(ep.join("0002.jpg"), b"bb").unwrap();
         std::fs::write(ep.join("0001.png"), b"a").unwrap();
         std::fs::write(ep.join("notes.txt"), b"x").unwrap();
-        let dto = files_dto(&files_dir, 42, 3, 0, 0);
+        let dto = files_dto(&files_dir, 42, 3);
         assert_eq!(dto.count, 2);
         assert_eq!(dto.bytes, 3);
         assert!(dto.files[0].ends_with("0001.png"));
         assert!(dto.dir.contains("42"));
         // total 是「这一集一共多少张」，只有下载时才填；离线扫盘给 0
-        assert_eq!(dto.total, 0);
         // 没下载过的集就是 0 张，不报错
-        assert_eq!(files_dto(&files_dir, 42, 99, 0, 0).count, 0);
+        assert_eq!(files_dto(&files_dir, 42, 99).count, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

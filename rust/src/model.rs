@@ -148,6 +148,70 @@ pub struct JobDto {
     pub episodes_done: i64,
 }
 
+/// 一集在后端下载任务里的状态（进度按张数算，和面板一致）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DlEpDto {
+    pub no: i64,
+    pub subtitle: String,
+    /// pending | fetching | downloading | done | skipped | failed
+    pub status: String,
+    pub images_total: i64,
+    pub images_done: i64,
+    pub bytes: i64,
+    pub error: Option<String>,
+}
+
+/// 后端下载任务。
+///
+/// App 的「下载」不是把图拉到手机，而是让后端把这些集下进**后端的本地库**：
+/// 下完之后 /api/library 里就有这一部，阅读直接读磁盘上的原图。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DownloadJobDto {
+    pub id: String,
+    pub title_id: i64,
+    pub title_name: String,
+    /// queued | running | done | failed | canceled | partial
+    pub status: String,
+    pub mode: String,
+    pub progress: f64,
+    pub images_total: i64,
+    pub images_done: i64,
+    pub images_failed: i64,
+    pub bytes: i64,
+    /// 人类可读体积（后端算好的，这里也补一份给 UI 直接用）
+    pub bytes_human: String,
+    pub episodes_total: i64,
+    pub episodes_done: i64,
+    pub episodes_failed: i64,
+    pub episodes_skipped: i64,
+    pub output_dir: String,
+    /// local | webdav
+    pub storage: String,
+    pub created_at: String,
+    pub finished_at: Option<String>,
+    pub episodes: Vec<DlEpDto>,
+}
+
+/// 本地库里这部作品已入库的集（只扫后端磁盘，不联网）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LibraryCheckDto {
+    pub title_id: i64,
+    /// 本地库里这部作品的目录；None = 一部都还没下过
+    pub dir: Option<String>,
+    pub episodes: Vec<LibraryStateDto>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LibraryStateDto {
+    pub no: i64,
+    pub images: i64,
+    pub bytes: i64,
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthDto {
@@ -957,12 +1021,6 @@ pub struct EpisodeFilesDto {
     pub files: Vec<String>,
     #[serde(default)]
     pub bytes: u64,
-    /// 这次调用新下载的张数（0 = 之前就都在本地了）
-    #[serde(default)]
-    pub downloaded: i64,
-    /// 这一集一共多少张（下载时才知道；只查本地文件时为 0）
-    #[serde(default)]
-    pub total: i64,
 }
 
 /// 后端（面板）设置里 App 也要管的那几项。

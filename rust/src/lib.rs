@@ -123,23 +123,29 @@ fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
             let no = int_arg(args, "no").ok_or_else(|| "缺 no".to_string())?;
             Ok(to_value(&api::episode_files(&dir, id, no)?)?)
         }
-        "episode.download" => {
+        "download.start" => {
             let (base, _) = conn()?;
-            let dir = files_dir()?;
             let id = int_arg(args, "titleId").ok_or_else(|| "缺 titleId".to_string())?;
-            let no = int_arg(args, "no").ok_or_else(|| "缺 no".to_string())?;
-            // 本地库阅读时传 titleDir，站点阅读时不传（走 /api/episode）
-            let title_dir = str_arg(args, "titleDir").filter(|d| !d.trim().is_empty());
-            // limit：一批最多下几张，App 拆批调用来刷「已存 n/总数」
-            let limit = int_arg(args, "limit").and_then(|v| usize::try_from(v).ok());
-            Ok(to_value(&api::download_episode(
-                &base,
-                &dir,
-                id,
-                no,
-                title_dir.as_deref(),
-                limit,
-            )?)?)
+            let nos = nums_arg(args, "nos");
+            if nos.is_empty() {
+                return Err("没有要下载的集".to_string());
+            }
+            Ok(to_value(&api::start_download(&base, id, &nos)?)?)
+        }
+        "download.job" => {
+            let (base, _) = conn()?;
+            let id = str_arg(args, "id").ok_or_else(|| "缺 id".to_string())?;
+            Ok(to_value(&api::download_job(&base, &id)?)?)
+        }
+        "download.cancel" => {
+            let (base, _) = conn()?;
+            let id = str_arg(args, "id").ok_or_else(|| "缺 id".to_string())?;
+            Ok(api::cancel_download(&base, &id)?)
+        }
+        "library.check" => {
+            let (base, _) = conn()?;
+            let id = int_arg(args, "titleId").ok_or_else(|| "缺 titleId".to_string())?;
+            Ok(to_value(&api::library_check(&base, id)?)?)
         }
         "settings.remote.get" => {
             let (base, _) = conn()?;
@@ -347,6 +353,26 @@ fn to_value<T: serde::Serialize>(v: &T) -> Result<Value, String> {
 
 fn str_arg(args: &Value, key: &str) -> Option<String> {
     args.get(key).and_then(Value::as_str).map(|s| s.to_string())
+}
+
+/// 取一组整数：`[1,2,3]` 或 `"1,2,3"` 都收（Kotlin 侧两种写法都常见）
+fn nums_arg(args: &Value, key: &str) -> Vec<i64> {
+    match args.get(key) {
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(|v| {
+                v.as_i64()
+                    .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+            })
+            .filter(|n| *n > 0)
+            .collect(),
+        Some(Value::String(s)) => s
+            .split(',')
+            .filter_map(|x| x.trim().parse::<i64>().ok())
+            .filter(|n| *n > 0)
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 fn int_arg(args: &Value, key: &str) -> Option<i64> {
