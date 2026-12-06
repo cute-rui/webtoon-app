@@ -548,7 +548,9 @@ private fun moe.rui.webtoon.data.EpisodeTranslationDto.toState(active: Boolean, 
         windowSize = windowSize,
         windows = windows,
         pageList = pages,
-        processedList = pages.map { it.processed || it.translated },
+        // 「没活可干」而不是「有缓存」：只剩韩文没中文的页（tesseract 留下的）
+        // 必须继续算未完成，否则遮罩会被撤掉、用户看到的却是空白
+        processedList = pages.map { it.settled || it.translated },
         pages = pageMap(),
         phase = p?.phase ?: "",
         windowIndex = p?.windowIndex ?: 0,

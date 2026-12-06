@@ -857,8 +857,15 @@ pub struct ReviewOutDto {
 pub struct EpisodePageDto {
     #[serde(default)]
     pub url: String,
+    /// 有中文
     #[serde(default)]
     pub translated: bool,
+    /// 有缓存（空页也算）
+    #[serde(default)]
+    pub processed: bool,
+    /// 没活可干：已译，或确认是空白页
+    #[serde(default)]
+    pub settled: bool,
     #[serde(default)]
     pub page: Option<OcrPageDto>,
 }
@@ -880,6 +887,18 @@ pub struct EpisodeTranslationDto {
     /// 一窗多少张（后端给，默认 20）：前端按它把页面分组，整窗译完才撤遮罩
     #[serde(default)]
     pub window_size: i64,
+    #[serde(default)]
+    pub pages_processed: i64,
+    /// 没活可干的页数（已译 + 确认空白）
+    #[serde(default)]
+    pub pages_settled: i64,
+    /// 每一窗包含哪些页序号，第一窗从第一张待译页起
+    #[serde(default)]
+    pub windows: Vec<Vec<i64>>,
+    /// 后台补译任务的细粒度进度。原样透传：后端给的就是 camelCase，
+    /// 这里用 Value 而不是再抄一份结构，省得两边字段一改就对不上。
+    #[serde(default)]
+    pub progress: Option<serde_json::Value>,
     #[serde(default)]
     pub pages: Vec<EpisodePageDto>,
 }

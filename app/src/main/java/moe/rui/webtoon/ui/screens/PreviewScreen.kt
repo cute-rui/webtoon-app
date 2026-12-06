@@ -86,6 +86,14 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
      */
     var preTrOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val preTranslate = preTrOverride ?: settings.preTranslate
+    /**
+     * 译文要不要画到图上。
+     *
+     * 开着预翻译就一定要有字 —— 用户开它的目的就是「先把这集译好，我再看」，
+     * 还要再点一次「译注」才显示，等于白点。所以这里取并集，两个开关各管一半：
+     * 预翻译管「让后端干活」，译注管「我现在就要看字」。
+     */
+    val showText = trOn || preTranslate
 
     // 译注只是「显示」，预翻译是「先让后端译」。两个都想让后端干活
     LaunchedEffect(realTitleId, no, trOn, preTranslate) {
@@ -150,6 +158,9 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
                             when {
                                 downloading -> "下载中…"
                                 useLocal -> "已存 ${localImages.size} 张"
+                                // 本地库阅读的图本来就在服务器磁盘上，这里再点一次是
+                                // 「存到手机」，不是「再下载一遍」，文案必须说清楚
+                                localDir != null -> "存到手机"
                                 else -> "下载"
                             }
                         )
@@ -228,9 +239,9 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
                             win != null -> win.all { processedAt(it) }
                             else -> pageReady
                         }
-                        if (trOn && pageTr != null && winReady) {
+                        if (showText && pageTr != null && winReady) {
                             OcrOverlay(page = pageTr)
-                        } else if (trOn && tr.active && !winReady) {
+                        } else if (showText && tr.active && !winReady) {
                             Box(
                                 modifier = Modifier
                                     .matchParentSize()
