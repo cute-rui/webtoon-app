@@ -31,6 +31,8 @@ data class BackendSettingsDto(
     val ocr: Boolean = true,
     /** 识图模型（magpie 上的 provider/model） */
     val ocrVisionModel: String = "",
+    /** 识图思考强度：none / low / medium / high / max（只有 mistral-vibe/ 直连生效） */
+    val ocrEffort: String = "none",
     /** 一个窗口最多几张 */
     val ocrMaxImages: Int = 24,
     /** 取图并发 */

@@ -342,6 +342,25 @@ private fun BackendSettingsSection(vm: WebtoonViewModel) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+            Text("识图思考强度", style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // 后端是自由字符串：面板/环境变量可能塞别的档，这里把它也算一个可选项
+                val ocrEfforts = listOf("none", "low", "medium", "high", "max").let {
+                    if (cfg.ocrEffort.isNotBlank() && cfg.ocrEffort !in it) it + cfg.ocrEffort else it
+                }
+                ocrEfforts.forEach { key ->
+                    FilterChip(
+                        selected = cfg.ocrEffort == key,
+                        onClick = { draft = cfg.copy(ocrEffort = key) },
+                        label = { Text(key) },
+                    )
+                }
+            }
+            Text(
+                text = "只有 mistral-vibe/ 直连认这个值；auto/ 是路由组会忽略。识图不是推理题，none 最快",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             // ---- 审校 ----
             SwitchRow(
