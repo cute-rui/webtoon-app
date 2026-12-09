@@ -402,10 +402,19 @@ struct TermRaw {
 
 // ---------------------------------------------------------------- 地址改写
 
-/// Naver 图床（这里只认自家域名，别的外链原样返回）
-fn is_naver_asset(url: &str) -> bool {
+/// 站内图床：Naver 的 pstatic / Kakao 的 kakaoentcdn、page-edge。
+///
+/// 只认这两家的域名，别的外链原样返回。手机连不上境外 CDN 的情况很常见，
+/// 走 base + /api/img?u= 由后端代取是唯一稳的路 —— 后端那边两个站都已放行。
+fn is_site_asset(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
-    lower.contains("pstatic.net") || lower.contains("naver.com") || lower.contains("naver.net")
+    lower.contains("pstatic.net")
+        || lower.contains("naver.com")
+        || lower.contains("naver.net")
+        || lower.contains("kakao.com")
+        || lower.contains("kakaocdn.net")
+        || lower.contains("kakaoentcdn.com")
+        || lower.contains("kakaopage.com")
 }
 
 /// 封面/原图地址：走 `{base}/api/img?u=` 让后端代取。
@@ -425,7 +434,7 @@ pub fn rewrite_image(base: &str, url: &str, proxy: bool) -> String {
         }
         return url.to_string();
     }
-    if !proxy || !is_naver_asset(url) {
+    if !proxy || !is_site_asset(url) {
         return url.to_string();
     }
     let base = base.trim_end_matches('/');
@@ -756,6 +765,19 @@ mod tests {
         );
         // 协议相对地址（//host/x）不能当成后端相对路径
         assert_eq!(rewrite_image(BASE, "//host/x.jpg", true), "//host/x.jpg");
+        // Kakao 的封面/正片也要走后端代理：手机直连 kakaoentcdn 基本不通
+        let k = rewrite_image(
+            BASE,
+            "https://dn-img-page.kakao.com/download/resource?kid=abc/def",
+            true,
+        );
+        assert!(k.starts_with(&format!("{BASE}/api/img?u=https%3A%2F%2Fdn-img-page")));
+        let e = rewrite_image(
+            BASE,
+            "https://page-edge.kakao.com/sdownload/resource?kid=x",
+            true,
+        );
+        assert!(e.starts_with(&format!("{BASE}/api/img?u=")));
     }
 
     #[test]

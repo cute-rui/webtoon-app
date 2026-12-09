@@ -291,13 +291,27 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- 搜索
 
+    /**
+     * 搜索站点。粘进来的是 Kakao 作品/阅读页地址时自动切过去 ——
+     * 手输地址的人不会再去点上面的站切换。
+     */
+    private val _searchSite = MutableStateFlow("naver")
+    val searchSite: StateFlow<String> = _searchSite.asStateFlow()
+
+    fun setSearchSite(site: String) {
+        _searchSite.value = if (site == "kakao") "kakao" else "naver"
+    }
+
     fun search(query: String) {
         val q = query.trim()
         if (q.isEmpty()) {
             _search.value = UiState()
             return
         }
-        load(_search) { Repo.search(q) }
+        if (q.contains("kakao.com/content/", true) || q.startsWith("kakao:", true)) {
+            _searchSite.value = "kakao"
+        }
+        load(_search) { Repo.search(q, site = _searchSite.value) }
     }
 
     fun clearSearch() {

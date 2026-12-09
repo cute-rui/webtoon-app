@@ -149,10 +149,15 @@ object Repo {
             put("limit", limit)
         }))
 
-    suspend fun search(q: String, page: Int = 1): SearchDto =
+    /**
+     * 搜索。site = naver / kakao：两站的作品 ID 不通用
+     * （Kakao 的 ID 在后端统一加了 1e9 偏移），不指明站就会搜错库。
+     */
+    suspend fun search(q: String, page: Int = 1, site: String = "naver"): SearchDto =
         parse(callRaw("search", buildJsonObject {
             put("q", q)
             put("page", page)
+            put("site", site)
         }))
 
     suspend fun title(titleId: Long, page: Int = 1): TitleDto =

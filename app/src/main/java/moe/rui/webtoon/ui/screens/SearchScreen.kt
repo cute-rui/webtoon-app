@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -34,6 +35,7 @@ import moe.rui.webtoon.ui.components.LoadingPane
 @Composable
 fun SearchScreen(vm: WebtoonViewModel, onOpenTitle: (Long) -> Unit) {
     val state by vm.search.collectAsStateWithLifecycle()
+    val site by vm.searchSite.collectAsStateWithLifecycle()
     val textTr by vm.textTr.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
     LaunchedEffect(state.data?.items) {
@@ -57,6 +59,23 @@ fun SearchScreen(vm: WebtoonViewModel, onOpenTitle: (Long) -> Unit) {
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { vm.search(query) }),
         )
+
+        // 两站的作品 ID 不通用：Kakao 的 ID 在后端加了 1e9 偏移，
+        // 搜索时必须说清搜哪个站，否则另一边会搜出空列表（或搜到同名的另一部）。
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf("naver" to "Naver", "kakao" to "Kakao").forEach { (key, label) ->
+                FilterChip(
+                    selected = site == key,
+                    onClick = { vm.setSearchSite(key) },
+                    label = { Text(label) },
+                )
+            }
+        }
 
         val data = state.data
         val body = Modifier.weight(1f)
