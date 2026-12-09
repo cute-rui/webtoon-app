@@ -415,6 +415,16 @@ pub fn rewrite_image(base: &str, url: &str, proxy: bool) -> String {
     if url.is_empty() {
         return String::new();
     }
+    // 后端库自己的相对地址（/files/… 的落盘长图、/api/stitch/… 的现拼长图）：
+    // 拼上 base 才是可直接加载的绝对地址。不拼的话手机端拿到的是没有 host 的
+    // 「/files/…」，图一律加载失败 —— 本地库阅读会变成一片遮罩。
+    if url.starts_with('/') && !url.starts_with("//") {
+        let b = base.trim_end_matches('/');
+        if !b.is_empty() {
+            return format!("{b}{url}");
+        }
+        return url.to_string();
+    }
     if !proxy || !is_naver_asset(url) {
         return url.to_string();
     }
@@ -735,6 +745,17 @@ mod tests {
         assert!(proxied.starts_with(&format!("{BASE}/api/img?u=https%3A%2F%2F")));
         // 已经是代理地址就不再套一层
         assert_eq!(rewrite_image(BASE, &proxied, true), proxied);
+        // 后端库的相对地址要拼上 base，否则手机端拿不到 host
+        assert_eq!(
+            rewrite_image(BASE, "/files/a/001.jpg", true),
+            format!("{BASE}/files/a/001.jpg")
+        );
+        assert_eq!(
+            rewrite_image(BASE, "/api/stitch/1/2/3.jpg", false),
+            format!("{BASE}/api/stitch/1/2/3.jpg")
+        );
+        // 协议相对地址（//host/x）不能当成后端相对路径
+        assert_eq!(rewrite_image(BASE, "//host/x.jpg", true), "//host/x.jpg");
     }
 
     #[test]
