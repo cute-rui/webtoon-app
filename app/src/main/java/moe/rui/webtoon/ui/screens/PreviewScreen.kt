@@ -141,7 +141,14 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
      */
     val showText = trOn || preTranslate
 
-    // 译注只是「显示」，预翻译是「先让后端译」。两个都想让后端干活
+    // 预翻译与译注互斥：预翻译开着时译注停用。两边一起跑过 —— 同一页
+    // 两条路都碰一遍，请求翻倍、译文互相覆盖。开着预翻译就只剩预翻译一条路，
+    // 译文照样自动画到图上（showText 取并集）。
+    LaunchedEffect(preTranslate) {
+        if (preTranslate && trOn) trOn = false
+    }
+
+    // 预翻译开着时后端翻译只由它触发；译注单独开着才由译注触发
     LaunchedEffect(realTitleId, no, trOn, preTranslate) {
         if (trOn || preTranslate) vm.ensureTranslation(realTitleId, no) else vm.stopTranslation()
     }
@@ -192,6 +199,7 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
         if (data != null && data.access == "ok" && data.images.isNotEmpty()) {
             ReaderTools(
                 trOn = trOn,
+                trEnabled = !preTranslate,
                 onToggleTr = { trOn = !trOn },
                 preTranslate = preTranslate,
                 onTogglePre = { preTrOverride = !preTranslate },
@@ -309,6 +317,7 @@ fun PreviewScreen(vm: WebtoonViewModel, titleId: Long, no: Long, localDir: Strin
 @Composable
 private fun ReaderTools(
     trOn: Boolean,
+    trEnabled: Boolean,
     onToggleTr: () -> Unit,
     preTranslate: Boolean,
     onTogglePre: () -> Unit,
@@ -332,7 +341,13 @@ private fun ReaderTools(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            PvChip(text = if (trOn) "译注 开" else "译注 关", on = trOn, onClick = onToggleTr)
+            PvChip(
+                text = if (trOn) "译注 开" else "译注 关",
+                on = trOn,
+                // 预翻译开着：译注停用（互斥），关掉预翻译才可点
+                enabled = trEnabled,
+                onClick = onToggleTr,
+            )
             PvChip(text = if (preTranslate) "预翻译 开" else "预翻译 关", on = preTranslate, onClick = onTogglePre)
             // 下载的落点是后端的本地库：这一颗只反映「后端库里有没有 / 后端下到第几张」
             // 本地库阅读时图就在磁盘上；站点阅读看后端库里有没有、落没落地
