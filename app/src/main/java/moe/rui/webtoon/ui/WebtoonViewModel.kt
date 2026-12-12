@@ -357,6 +357,9 @@ class WebtoonViewModel(app: Application) : AndroidViewModel(app) {
      *   3. 每 2 秒拉一次进度，把已经好的页面塞进状态里，UI 直接画。
      */
     fun ensureTranslation(titleId: Long, no: Long) {
+        // titleId=0 是「详情还没加载出来」的兜底值：放过去后端会建 0_未命名 目录、
+        // 排一条什么也干不成的任务，把全局队列占住
+        if (titleId <= 0 || no <= 0) return
         if (trJob?.isActive == true) return
         plan = emptyList()
         trJob = viewModelScope.launch {
